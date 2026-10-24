@@ -6,7 +6,19 @@ using System.Text.Json;
 namespace HuaciLangdu.Tts;
 
 /// <summary>微软免费在线音色的一条信息。</summary>
-internal sealed record EdgeVoice(string Name, string Gender, string FriendlyName);
+internal sealed record EdgeVoice(string Name, string Gender, string FriendlyName)
+{
+    /// <summary>下拉框/菜单里的友好显示：Xiaoxiao（中文·女声）。</summary>
+    public override string ToString()
+    {
+        var parts = Name.Split('-');
+        var alias = parts.Length > 0 ? parts[^1].Replace("Neural", "") : Name;
+        var locale = parts.Length > 1 ? parts[0] + "-" + parts[1] : "";
+        var zh = locale.StartsWith("zh") ? "中文" : locale;
+        var gender = Gender == "Female" ? "女声" : Gender == "Male" ? "男声" : "";
+        return $"{alias}（{zh}·{gender}）";
+    }
+}
 
 /// <summary>
 /// Edge 免费 TTS 客户端：WebSocket 取回 mp3 音频。

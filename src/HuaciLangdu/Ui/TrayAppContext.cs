@@ -1,6 +1,289 @@
+using HuaciLangdu.Capture;
+using HuaciLangdu.Config;
+using HuaciLangdu.SystemHooks;
+using HuaciLangdu.Text;
+using HuaciLangdu.Tts;
+
 namespace HuaciLangdu.Ui;
 
-/// <summary>托盘常驻上下文：没有主窗口，程序只在托盘活动。（第 5 步填内容）</summary>
-internal class TrayAppContext : ApplicationContext
+/// <summary>托盘常驻上下文：没有主窗口，程序只在托盘活动。</summary>
+internal sealed class TrayAppContext : ApplicationContext
 {
+    internal const string HelpText =
+        "【划词朗读 使用说明】\n\n" +
+        "· 划词朗读：在任何软件里选中一段文字，停顿半秒自动念出来（当前触发方式：划完自动读）。\n" +
+        "· 停止朗读：按一下 Esc；划一段新的词会自动换读新的。\n" +
+        "· 网址和邮箱会念成「链接」两个字；逗号句号保留当停顿，其他符号全部过滤。\n" +
+        "· 语速可在 0.1 ~ 3.0 倍之间调节，音色可选，均在设置窗里「试听」确认。\n" +
+        "· 断网时自动切换成系统声音顶上。\n" +
+        "· 双击托盘图标打开设置窗；右键托盘图标可快速切换选项。\n" +
+        "· 退出程序：托盘图标右键 → 退出。";
+
+    private static readonly double[] RatePresets = { 0.1, 0.5, 1.0, 1.5, 2.0, 3.0 };
+
+    private readonly AppConfig _config;
+    private readonly SpeakerRouter _router = new();
+    private readonly SelectionCapture _capture;
+    private readonly EscHook _escHook = new();
+    private readonly SingleInstance _singleInstance;
+    private readonly NotifyIcon _tray;
+    private readonly Icon _iconIdle = TrayIcons.Create(speaking: false);
+    private readonly Icon _iconSpeaking = TrayIcons.Create(speaking: true);
+    private readonly ToolStripMenuItem _pauseItem = new("暂停朗读");
+    private readonly ToolStripMenuItem _voiceMenu = new("音色");
+    private readonly ToolStripMenuItem _rateMenu = new("语速");
+    private readonly ToolStripMenuItem _autostartItem = new("开机自启") { CheckOnClick = true };
+
+    private SettingsForm? _settingsForm;
+    private string? _lastSpoken;
+    private bool _fallbackNoticed;
+    private bool _isSpeaking;
+
+    public TrayAppContext(SingleInstance singleInstance)
+    {
+        _singleInstance = singleInstance;
+        _config = AppConfig.Load();
+
+        // 朗读引擎
+        _router.Voice = _config.Voice;
+        _router.RateMultiplier = _config.Rate;
+        _router.SpeakingChanged += speaking => BeginInvokeOnUi(() => SetSpeakingState(speaking));
+        _router.FallbackNotified += message => BeginInvokeOnUi(() =>
+        {
+            if (_fallbackNoticed) return;
+            _fallbackNoticed = true;
+            _tray.ShowBalloonTip(4000, "划词朗读", message, ToolTipIcon.Warning);
+        });
+
+        // 选区捕获
+        _capture = new SelectionCapture
+        {
+            Mode = _config.TriggerMode,
+            Hotkey = _config.Hotkey,
+        };
+        _capture.TextCaptured += OnTextCaptured;
+        _capture.HotkeyConflict += () => BeginInvokeOnUi(() =>
+        {
+            _tray.ShowBalloonTip(4000, "划词朗读",
+                $"快捷键 {_config.Hotkey} 被其他软件占用，请在设置里换一个。", ToolTipIcon.Warning);
+            OpenSettings();
+        });
+        _capture.Start();
+
+        // Esc 停止朗读
+        _escHook.EscPressed += () => _router.Stop();
+        _escHook.Install();
+
+        // 托盘
+        _tray = new NotifyIcon
+        {
+            Icon = _iconIdle,
+            Text = "划词朗读",
+            Visible = true,
+            ContextMenuStrip = BuildMenu(),
+        };
+        _tray.DoubleClick += (_, _) => OpenSettings();
+
+        // 二次启动 → 唤起设置窗
+        _singleInstance.StartListening(OpenSettings);
+
+        // 开机自启状态以注册表实际状态为准
+        _config.AutoStart = _autostartItem.Checked;
+    }
+
+    private void OnTextCaptured(string rawText)
+    {
+        var cleaned = TextCleaner.Clean(rawText);
+        if (cleaned == null) return;
+        if (string.Equals(cleaned, _lastSpoken, StringComparison.Ordinal)) return;
+        _lastSpoken = cleaned;
+        _ = _router.SpeakAsync(cleaned); // 新文本自动打断旧朗读
+    }
+
+    private void SetSpeakingState(bool speaking)
+    {
+        _isSpeaking = speaking;
+        _tray.Icon = speaking ? _iconSpeaking : _iconIdle;
+        if (!speaking) _lastSpoken = null; // 允许再次朗读相同内容
+    }
+
+    private void BeginInvokeOnUi(Action action)
+    {
+        // 路由器事件在后台线程；托盘 API 要求 UI 线程
+        if (_tray.ContextMenuStrip?.InvokeRequired == true)
+        {
+            _tray.ContextMenuStrip.BeginInvoke(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    private ContextMenuStrip BuildMenu()
+    {
+        var menu = new ContextMenuStrip();
+
+        _pauseItem.Click += (_, _) =>
+        {
+            _capture.Paused = !_capture.Paused;
+            if (_capture.Paused) _router.Stop();
+            _pauseItem.Text = _capture.Paused ? "恢复朗读" : "暂停朗读";
+        };
+        menu.Items.Add(_pauseItem);
+        menu.Items.Add(new ToolStripSeparator());
+
+        var settingsItem = new ToolStripMenuItem("设置(&S)");
+        settingsItem.Click += (_, _) => OpenSettings();
+        menu.Items.Add(settingsItem);
+
+        // 触发方式（单选）
+        var triggerMenu = new ToolStripMenuItem("触发方式");
+        foreach (var (mode, text) in new[]
+        {
+            (TriggerMode.Auto, "划完自动读"),
+            (TriggerMode.Hotkey, "快捷键读"),
+            (TriggerMode.Copy, "复制即读"),
+        })
+        {
+            var item = new ToolStripMenuItem(text) { Tag = mode, CheckOnClick = false };
+            item.Click += (_, _) =>
+            {
+                _config.TriggerMode = mode;
+                _config.Save();
+                _capture.Mode = mode;
+                _capture.ApplyMode();
+                RefreshMenuChecks(menu);
+            };
+            triggerMenu.DropDownItems.Add(item);
+        }
+        menu.Items.Add(triggerMenu);
+
+        // 音色（打开时填充）
+        _voiceMenu.DropDownOpening += (_, _) => FillVoiceMenu();
+        menu.Items.Add(_voiceMenu);
+
+        // 语速预设
+        foreach (var preset in RatePresets)
+        {
+            var value = preset;
+            var item = new ToolStripMenuItem($"{value:0.#} 倍") { Tag = value, CheckOnClick = false };
+            item.Click += (_, _) =>
+            {
+                _config.Rate = value;
+                _config.Save();
+                _router.RateMultiplier = value;
+                RefreshMenuChecks(menu);
+            };
+            _rateMenu.DropDownItems.Add(item);
+        }
+        menu.Items.Add(_rateMenu);
+
+        _autostartItem.Checked = Autostart.IsEnabled();
+        _autostartItem.CheckedChanged += (_, _) =>
+        {
+            Autostart.SetEnabled(_autostartItem.Checked);
+            _config.AutoStart = _autostartItem.Checked;
+            _config.Save();
+        };
+        menu.Items.Add(_autostartItem);
+
+        menu.Items.Add(new ToolStripSeparator());
+        var helpItem = new ToolStripMenuItem("使用说明");
+        helpItem.Click += (_, _) => MessageBox.Show(HelpText, "划词朗读 · 使用说明",
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        menu.Items.Add(helpItem);
+
+        var exitItem = new ToolStripMenuItem("退出");
+        exitItem.Click += (_, _) => ExitApplication();
+        menu.Items.Add(exitItem);
+
+        menu.Opening += (_, _) => RefreshMenuChecks(menu);
+        return menu;
+    }
+
+    private void RefreshMenuChecks(ContextMenuStrip menu)
+    {
+        foreach (ToolStripMenuItem top in menu.Items)
+        {
+            if (top == _autostartItem) continue;
+            if (top.Tag is TriggerMode mode)
+                top.Checked = _config.TriggerMode == mode;
+            if (top.HasDropDownItems)
+            {
+                foreach (ToolStripMenuItem sub in top.DropDownItems)
+                {
+                    if (sub.Tag is TriggerMode m2)
+                        sub.Checked = _config.TriggerMode == m2;
+                    else if (sub.Tag is string voice)
+                        sub.Checked = _config.Voice == voice;
+                    else if (sub.Tag is double rate)
+                        sub.Checked = Math.Abs(_config.Rate - rate) < 0.001;
+                }
+            }
+        }
+    }
+
+    private void FillVoiceMenu()
+    {
+        _voiceMenu.DropDownItems.Clear();
+        var placeholder = new ToolStripMenuItem("正在获取音色列表…") { Enabled = false };
+        _voiceMenu.DropDownItems.Add(placeholder);
+        _ = FillVoiceMenuAsync(placeholder);
+    }
+
+    private async Task FillVoiceMenuAsync(ToolStripMenuItem placeholder)
+    {
+        var voices = await Task.Run(() => EdgeTtsClient.FetchVoicesAsync())
+                     ?? new List<EdgeVoice>(EdgeTtsClient.FallbackVoices);
+        void Work()
+        {
+            _voiceMenu.DropDownItems.Clear();
+            foreach (var voice in voices)
+            {
+                var item = new ToolStripMenuItem(voice.ToString()) { Tag = voice.Name };
+                var captured = voice;
+                item.Click += (_, _) =>
+                {
+                    _config.Voice = captured.Name;
+                    _config.Save();
+                    _router.Voice = captured.Name;
+                    var owner = _tray.ContextMenuStrip;
+                    if (owner != null) RefreshMenuChecks(owner);
+                };
+                _voiceMenu.DropDownItems.Add(item);
+            }
+            var owner = _tray.ContextMenuStrip;
+            if (owner != null) RefreshMenuChecks(owner);
+        }
+        if (_voiceMenu.DropDown.InvokeRequired) _voiceMenu.DropDown.BeginInvoke(Work); else Work();
+    }
+
+    private void OpenSettings()
+    {
+        _settingsForm ??= new SettingsForm(_config, _router, _capture);
+        if (_settingsForm.IsDisposed) _settingsForm = new SettingsForm(_config, _router, _capture);
+        _settingsForm.Show();
+        _settingsForm.BringToFront();
+        _settingsForm.WindowState = FormWindowState.Normal;
+    }
+
+    private void ExitApplication()
+    {
+        _tray.Visible = false;
+        _settingsForm?.Close();
+        ExitThread();
+    }
+
+    protected override void ExitThreadCore()
+    {
+        _capture.Dispose();
+        _escHook.Dispose();
+        _router.Dispose();
+        _tray.Dispose();
+        _iconIdle.Dispose();
+        _iconSpeaking.Dispose();
+        _singleInstance.Dispose();
+        base.ExitThreadCore();
+    }
 }

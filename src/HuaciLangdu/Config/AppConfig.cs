@@ -1,0 +1,68 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace HuaciLangdu.Config;
+
+internal enum TriggerMode
+{
+    /// <summary>划完词松开鼠标自动读。</summary>
+    Auto,
+
+    /// <summary>按全局快捷键才读。</summary>
+    Hotkey,
+
+    /// <summary>复制（Ctrl+C）即读。</summary>
+    Copy,
+}
+
+/// <summary>用户配置（JSON 存 %APPDATA%\HuaciLangdu\config.json）。</summary>
+internal sealed class AppConfig
+{
+    public TriggerMode TriggerMode { get; set; } = TriggerMode.Auto;
+    public string Hotkey { get; set; } = "Ctrl+Shift+Space";
+    public string Voice { get; set; } = "zh-CN-XiaoxiaoNeural";
+    public double Rate { get; set; } = 1.0;
+    public bool AutoStart { get; set; }
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static string ConfigDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HuaciLangdu");
+
+    public static string ConfigPath => Path.Combine(ConfigDir, "config.json");
+
+    public static AppConfig Load()
+    {
+        try
+        {
+            if (File.Exists(ConfigPath))
+            {
+                var json = File.ReadAllText(ConfigPath);
+                var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
+                if (cfg != null) return cfg;
+            }
+        }
+        catch
+        {
+            // 配置损坏 → 用默认值
+        }
+        return new AppConfig();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(ConfigDir);
+            File.WriteAllText(ConfigPath, JsonSerializer.Serialize(this, JsonOptions));
+        }
+        catch
+        {
+            // 写失败不致命
+        }
+    }
+}

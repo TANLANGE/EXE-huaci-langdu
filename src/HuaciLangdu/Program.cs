@@ -1,3 +1,5 @@
+using HuaciLangdu.SystemHooks;
+
 namespace HuaciLangdu;
 
 internal static class Program
@@ -10,7 +12,14 @@ internal static class Program
             Environment.ExitCode = Cli.Run(args);
             return;
         }
+
+        using var singleInstance = new SingleInstance();
+        if (!singleInstance.TryBecomeFirstOrNotify())
+        {
+            return; // 已有实例在跑，发信号让它弹设置窗后本进程退出
+        }
+
         ApplicationConfiguration.Initialize();
-        Application.Run(new Ui.TrayAppContext());
+        Application.Run(new Ui.TrayAppContext(singleInstance));
     }
 }
