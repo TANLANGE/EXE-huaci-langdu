@@ -51,8 +51,9 @@ internal sealed class SingleInstance : IDisposable
                     _showEvent.WaitOne();
                     onShowSettings();
                 }
-                catch
+                catch (Exception ex)
                 {
+                    DebugLog.Write($"设置窗唤起失败: {ex.Message}");
                     break; // 句柄失效等 → 退出监听
                 }
             }

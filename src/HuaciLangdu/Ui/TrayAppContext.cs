@@ -39,10 +39,14 @@ internal sealed class TrayAppContext : ApplicationContext
     private bool _fallbackNoticed;
     private bool _isSpeaking;
 
+    /// <summary>界面线程锚点：保证任何后台线程都能可靠地切回 UI 线程。</summary>
+    private readonly Control _uiAnchor = new();
+
     public TrayAppContext(SingleInstance singleInstance)
     {
         _singleInstance = singleInstance;
         _config = AppConfig.Load();
+        _uiAnchor.CreateControl(); // 建句柄，锚定 UI 线程（必须最先做）
 
         // 朗读引擎
         _router.Voice = _config.Voice;
@@ -92,8 +96,12 @@ internal sealed class TrayAppContext : ApplicationContext
         _escHook.EscPressed += () => _router.Stop();
         _escHook.Install();
 
-        // 二次启动 → 唤起设置窗
-        _singleInstance.StartListening(OpenSettings);
+        // 二次启动 → 唤起设置窗（必须切回界面线程：WinForms 不允许在后台线程建窗）
+        _singleInstance.StartListening(() => BeginInvokeOnUi(() =>
+        {
+            DebugLog.Write("收到二次启动信号，打开设置窗");
+            OpenSettings();
+        }));
 
         // 开机自启状态以注册表实际状态为准
         _config.AutoStart = _autostartItem.Checked;
@@ -127,11 +135,10 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void BeginInvokeOnUi(Action action)
     {
-        // 路由器事件在后台线程；托盘 API 要求 UI 线程。托盘尚未就绪时直接执行。
-        var menu = _tray?.ContextMenuStrip;
-        if (menu != null && menu.InvokeRequired)
+        // 后台线程事件 → UI 线程；用句柄已建好的锚点控件中转
+        if (_uiAnchor.InvokeRequired)
         {
-            menu.BeginInvoke(action);
+            _uiAnchor.BeginInvoke(action);
         }
         else
         {
@@ -302,6 +309,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _tray.Dispose();
         _iconIdle.Dispose();
         _iconSpeaking.Dispose();
+        _uiAnchor.Dispose();
         _singleInstance.Dispose();
         base.ExitThreadCore();
     }

@@ -17,7 +17,7 @@ internal sealed class SettingsForm : Form
     private readonly RadioButton _radioCopy = new() { Text = "复制（Ctrl+C）即读", AutoSize = true };
     private readonly TextBox _hotkeyBox = new() { Width = 160, ReadOnly = true, BackColor = SystemColors.Window };
     private readonly Label _hotkeyHint = new() { AutoSize = true, ForeColor = Color.Gray, Text = "点一下框，然后按新组合键" };
-    private readonly ComboBox _voiceBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
+    private readonly ComboBox _voiceBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 248 };
     private readonly Button _previewBtn = new() { Text = "试听", AutoSize = true };
     private readonly TrackBar _rateSlider = new() { Minimum = 1, Maximum = 30, TickFrequency = 1, Width = 240, AutoSize = true };
     private readonly NumericUpDown _rateNum = new() { Minimum = 0.1M, Maximum = 3.0M, Increment = 0.1M, DecimalPlaces = 1, Width = 70 };
