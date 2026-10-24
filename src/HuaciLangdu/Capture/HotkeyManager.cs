@@ -42,7 +42,9 @@ internal sealed class HotkeyManager : NativeWindow, IDisposable
             "TAB" => 0x09u,
             _ => keyPart.Length == 1 ? (uint)char.ToUpperInvariant(keyPart[0]) : 0u,
         };
-        return vk != 0;
+        // 至少带一个修饰键，避免「只按 A」这种容易误触的热键
+        if (vk == 0 || modifiers == 0) return false;
+        return true;
     }
 
     public static string ModifiersToString(uint modifiers)
