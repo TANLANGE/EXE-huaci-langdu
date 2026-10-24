@@ -36,6 +36,7 @@ internal sealed class SpeakerRouter : IDisposable
                 try
                 {
                     var mp3 = await _edge.SynthesizeAsync(text, Voice, RateMultiplier, ct).ConfigureAwait(false);
+                    DebugLog.Write($"在线合成成功 {mp3.Length} 字节 voice={Voice}");
                     ct.ThrowIfCancellationRequested();
                     var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     void OnFinished() => done.TrySetResult();

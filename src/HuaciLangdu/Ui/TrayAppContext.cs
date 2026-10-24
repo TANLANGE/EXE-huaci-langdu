@@ -47,13 +47,31 @@ internal sealed class TrayAppContext : ApplicationContext
         // 朗读引擎
         _router.Voice = _config.Voice;
         _router.RateMultiplier = _config.Rate;
-        _router.SpeakingChanged += speaking => BeginInvokeOnUi(() => SetSpeakingState(speaking));
-        _router.FallbackNotified += message => BeginInvokeOnUi(() =>
+        _router.SpeakingChanged += speaking =>
         {
-            if (_fallbackNoticed) return;
-            _fallbackNoticed = true;
-            _tray.ShowBalloonTip(4000, "划词朗读", message, ToolTipIcon.Warning);
-        });
+            DebugLog.Write(speaking ? "▶ 进入朗读状态" : "■ 朗读结束");
+            BeginInvokeOnUi(() => SetSpeakingState(speaking));
+        };
+        _router.FallbackNotified += message =>
+        {
+            DebugLog.Write($"⚠ {message}");
+            BeginInvokeOnUi(() =>
+            {
+                if (_fallbackNoticed) return;
+                _fallbackNoticed = true;
+                _tray.ShowBalloonTip(4000, "划词朗读", message, ToolTipIcon.Warning);
+            });
+        };
+
+        // 托盘（必须先于选区捕获创建：捕获启动时可能立刻弹气泡）
+        _tray = new NotifyIcon
+        {
+            Icon = _iconIdle,
+            Text = "划词朗读",
+            Visible = true,
+            ContextMenuStrip = BuildMenu(),
+        };
+        _tray.DoubleClick += (_, _) => OpenSettings();
 
         // 选区捕获
         _capture = new SelectionCapture
@@ -74,16 +92,6 @@ internal sealed class TrayAppContext : ApplicationContext
         _escHook.EscPressed += () => _router.Stop();
         _escHook.Install();
 
-        // 托盘
-        _tray = new NotifyIcon
-        {
-            Icon = _iconIdle,
-            Text = "划词朗读",
-            Visible = true,
-            ContextMenuStrip = BuildMenu(),
-        };
-        _tray.DoubleClick += (_, _) => OpenSettings();
-
         // 二次启动 → 唤起设置窗
         _singleInstance.StartListening(OpenSettings);
 
@@ -93,10 +101,20 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void OnTextCaptured(string rawText)
     {
+        DebugLog.Write($"捕获原文: {rawText.Replace('\n', ' ').Replace('\r', ' ')[..Math.Min(80, rawText.Length)]}");
         var cleaned = TextCleaner.Clean(rawText);
-        if (cleaned == null) return;
-        if (string.Equals(cleaned, _lastSpoken, StringComparison.Ordinal)) return;
+        if (cleaned == null)
+        {
+            DebugLog.Write("过滤后为空，跳过");
+            return;
+        }
+        if (string.Equals(cleaned, _lastSpoken, StringComparison.Ordinal))
+        {
+            DebugLog.Write("与上次相同，跳过");
+            return;
+        }
         _lastSpoken = cleaned;
+        DebugLog.Write($"开始朗读: {cleaned}");
         _ = _router.SpeakAsync(cleaned); // 新文本自动打断旧朗读
     }
 
@@ -109,10 +127,11 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void BeginInvokeOnUi(Action action)
     {
-        // 路由器事件在后台线程；托盘 API 要求 UI 线程
-        if (_tray.ContextMenuStrip?.InvokeRequired == true)
+        // 路由器事件在后台线程；托盘 API 要求 UI 线程。托盘尚未就绪时直接执行。
+        var menu = _tray?.ContextMenuStrip;
+        if (menu != null && menu.InvokeRequired)
         {
-            _tray.ContextMenuStrip.BeginInvoke(action);
+            menu.BeginInvoke(action);
         }
         else
         {

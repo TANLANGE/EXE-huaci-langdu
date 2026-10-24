@@ -118,6 +118,10 @@ internal sealed class SelectionCapture : IDisposable
             if (!string.IsNullOrEmpty(text))
                 TextCaptured?.Invoke(text);
         }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"捕获失败: {ex.Message}");
+        }
         finally
         {
             _simulating = false;
