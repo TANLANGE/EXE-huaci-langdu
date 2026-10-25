@@ -225,28 +225,43 @@ internal sealed class TrayAppContext : ApplicationContext
         exitItem.Click += (_, _) => ExitApplication();
         menu.Items.Add(exitItem);
 
-        menu.Opening += (_, _) => RefreshMenuChecks(menu);
+        menu.Opening += (_, _) =>
+        {
+            try
+            {
+                RefreshMenuChecks(menu);
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write($"菜单刷新失败: {ex.Message}"); // 托盘菜单绝不能崩
+            }
+        };
         return menu;
     }
 
     private void RefreshMenuChecks(ContextMenuStrip menu)
     {
-        foreach (ToolStripMenuItem top in menu.Items)
+        ApplyMenuChecks(menu, _config, _autostartItem);
+    }
+
+    /// <summary>按配置刷新菜单勾选（分隔线等非菜单项跳过——右键菜单崩溃的教训）。</summary>
+    internal static void ApplyMenuChecks(ContextMenuStrip menu, AppConfig config, ToolStripMenuItem? skipItem = null)
+    {
+        foreach (ToolStripItem top in menu.Items)
         {
-            if (top == _autostartItem) continue;
-            if (top.Tag is TriggerMode mode)
-                top.Checked = _config.TriggerMode == mode;
-            if (top.HasDropDownItems)
+            if (top is not ToolStripMenuItem menuTop) continue; // 跳过分隔线等
+            if (skipItem != null && ReferenceEquals(menuTop, skipItem)) continue;
+            if (menuTop.Tag is TriggerMode mode)
+                menuTop.Checked = config.TriggerMode == mode;
+            foreach (ToolStripItem subItem in menuTop.DropDownItems)
             {
-                foreach (ToolStripMenuItem sub in top.DropDownItems)
-                {
-                    if (sub.Tag is TriggerMode m2)
-                        sub.Checked = _config.TriggerMode == m2;
-                    else if (sub.Tag is string voice)
-                        sub.Checked = _config.Voice == voice;
-                    else if (sub.Tag is double rate)
-                        sub.Checked = Math.Abs(_config.Rate - rate) < 0.001;
-                }
+                if (subItem is not ToolStripMenuItem sub) continue;
+                if (sub.Tag is TriggerMode m2)
+                    sub.Checked = config.TriggerMode == m2;
+                else if (sub.Tag is string voice)
+                    sub.Checked = config.Voice == voice;
+                else if (sub.Tag is double rate)
+                    sub.Checked = Math.Abs(config.Rate - rate) < 0.001;
             }
         }
     }
