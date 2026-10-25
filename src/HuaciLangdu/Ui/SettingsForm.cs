@@ -28,13 +28,21 @@ internal sealed class SettingsForm : Form
     // 音色库页
     private readonly Label _currentVoiceLabel = new() { AutoSize = true, Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold), Padding = new Padding(4, 6, 0, 0) };
     private readonly ListBox _myList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-    private readonly ListBox _allList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-    private readonly TextBox _searchBox = new() { Width = 200, PlaceholderText = "搜索音色，如：晓晓 / Yunxi / 日语" };
+    private readonly ComboBox _langBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+    private readonly ComboBox _genderBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 92 };
+    private readonly ComboBox _voicePickBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 296 };
+    private readonly TextBox _searchBox = new() { Width = 190, PlaceholderText = "也可以直接输入：晓晓 / Yunxi / 日语" };
     private readonly Button _useBtn = new() { Text = "设为当前", AutoSize = true };
     private readonly Button _previewMyBtn = new() { Text = "试听", AutoSize = true };
     private readonly Button _removeBtn = new() { Text = "移除", AutoSize = true };
     private readonly Button _previewAllBtn = new() { Text = "试听", AutoSize = true, Enabled = false };
     private readonly Button _addBtn = new() { Text = "添加到我的音色", AutoSize = true, Enabled = false };
+
+    /// <summary>语言/性别下拉的占位项。</summary>
+    private sealed record FilterOption(string Code, string Display)
+    {
+        public override string ToString() => Display;
+    }
 
     private readonly Button _helpBtn = new() { Text = "使用说明", AutoSize = true };
     private readonly Button _closeBtn = new() { Text = "关闭", AutoSize = true };
@@ -132,24 +140,34 @@ internal sealed class SettingsForm : Form
         myGroup.Controls.Add(myLayout);
         root.Controls.Add(myGroup, 0, 1);
 
-        // 在线音色库
-        var allGroup = new GroupBox { Text = "在线音色库（可先试听，中意的添加进来）", Dock = DockStyle.Fill };
-        var allLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        // 在线音色库：语言 → 性别 → 音色 三级下拉，或直接输入搜索
+        var allGroup = new GroupBox { Text = "在线音色库（语言-性别-音色逐级筛选，或直接输入搜索）", Dock = DockStyle.Fill };
+        var allLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+        allLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        allLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         allLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         allLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var searchRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, Dock = DockStyle.Fill, WrapContents = false };
+
+        var langRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
+        langRow.Controls.Add(new Label { Text = "语言", AutoSize = true, Padding = new Padding(0, 6, 4, 0) });
+        langRow.Controls.Add(_langBox);
+        langRow.Controls.Add(new Label { Text = "性别", AutoSize = true, Padding = new Padding(12, 6, 4, 0) });
+        langRow.Controls.Add(_genderBox);
+        allLayout.Controls.Add(langRow, 0, 0);
+
+        var pickRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
+        pickRow.Controls.Add(new Label { Text = "音色", AutoSize = true, Padding = new Padding(0, 6, 4, 0) });
+        pickRow.Controls.Add(_voicePickBox);
+        pickRow.Controls.Add(_previewAllBtn);
+        pickRow.Controls.Add(_addBtn);
+        allLayout.Controls.Add(pickRow, 0, 1);
+
+        var searchRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
+        searchRow.Controls.Add(new Label { Text = "搜索", AutoSize = true, Padding = new Padding(0, 6, 4, 0) });
         searchRow.Controls.Add(_searchBox);
-        searchRow.Controls.Add(new Label { Text = "共 300+ 音色", AutoSize = true, Padding = new Padding(8, 6, 0, 0), ForeColor = Color.Gray });
-        allLayout.Controls.Add(searchRow, 0, 0);
-        var allBottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        allBottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        allBottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-        allBottom.Controls.Add(_allList, 0, 0);
-        var allBtns = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, WrapContents = false };
-        allBtns.Controls.Add(_addBtn);
-        allBtns.Controls.Add(_previewAllBtn);
-        allBottom.Controls.Add(allBtns, 0, 1);
-        allLayout.Controls.Add(allBottom, 0, 1);
+        searchRow.Controls.Add(new Label { AutoSize = true, Padding = new Padding(8, 6, 0, 0), ForeColor = Color.Gray, Name = "voiceCountLabel" });
+        allLayout.Controls.Add(searchRow, 0, 2);
+
         allGroup.Controls.Add(allLayout);
         root.Controls.Add(allGroup, 0, 2);
 
@@ -218,13 +236,15 @@ internal sealed class SettingsForm : Form
 
         // 音色库
         _myList.SelectedIndexChanged += (_, _) => UpdateVoiceButtons();
-        _allList.SelectedIndexChanged += (_, _) =>
+        _voicePickBox.SelectedIndexChanged += (_, _) =>
         {
-            var has = _allList.SelectedItem is EdgeVoice;
+            var has = _voicePickBox.SelectedItem is EdgeVoice;
             _previewAllBtn.Enabled = has;
             _addBtn.Enabled = has;
         };
-        _searchBox.TextChanged += (_, _) => FillAllList();
+        _langBox.SelectedIndexChanged += (_, _) => FillVoicePick();
+        _genderBox.SelectedIndexChanged += (_, _) => FillVoicePick();
+        _searchBox.TextChanged += (_, _) => FillVoicePick();
 
         _useBtn.Click += (_, _) =>
         {
@@ -240,7 +260,7 @@ internal sealed class SettingsForm : Form
         };
         _previewAllBtn.Click += (_, _) =>
         {
-            if (_allList.SelectedItem is EdgeVoice v) _router.SpeakAsync(PreviewSentence, v.Name);
+            if (_voicePickBox.SelectedItem is EdgeVoice v) _router.SpeakAsync(PreviewSentence, v.Name);
         };
         _removeBtn.Click += (_, _) =>
         {
@@ -264,7 +284,7 @@ internal sealed class SettingsForm : Form
         };
         _addBtn.Click += (_, _) =>
         {
-            if (_allList.SelectedItem is not EdgeVoice v) return;
+            if (_voicePickBox.SelectedItem is not EdgeVoice v) return;
             var mine = _config.GetMyVoices();
             if (!mine.Contains(v.Name))
             {
@@ -338,27 +358,81 @@ internal sealed class SettingsForm : Form
         UpdateVoiceButtons();
     }
 
-    private void FillAllList()
+    /// <summary>语言下拉：全部语言 + 按音色表聚合（中文语言排前）。</summary>
+    private void FillLanguageCombo()
     {
+        _langBox.Items.Clear();
+        _langBox.Items.Add(new FilterOption("", "全部语言"));
+        var locales = _allVoices
+            .Select(v => v.LocaleCode)
+            .Where(c => c.Length > 0)
+            .Distinct()
+            .OrderBy(c => c.StartsWith("zh") ? 0 : 1) // 中文优先
+            .ThenBy(c => c)
+            .ToList();
+        foreach (var code in locales)
+        {
+            var display = _allVoices.First(v => v.LocaleCode == code).LocaleDisplay;
+            _langBox.Items.Add(new FilterOption(code, display));
+        }
+        _langBox.SelectedIndex = 0;
+
+        _genderBox.Items.Clear();
+        _genderBox.Items.Add(new FilterOption("", "全部性别"));
+        _genderBox.Items.Add(new FilterOption("Female", "女声"));
+        _genderBox.Items.Add(new FilterOption("Male", "男声"));
+        _genderBox.SelectedIndex = 0;
+    }
+
+    /// <summary>音色下拉：按 语言+性别+搜索词 三级过滤。</summary>
+    private void FillVoicePick()
+    {
+        var lang = (_langBox.SelectedItem as FilterOption)?.Code ?? "";
+        var gender = (_genderBox.SelectedItem as FilterOption)?.Code ?? "";
         var keyword = _searchBox.Text.Trim();
-        var selectedName = (_allList.SelectedItem as EdgeVoice)?.Name;
-        _allList.Items.Clear();
+
+        var selectedName = (_voicePickBox.SelectedItem as EdgeVoice)?.Name;
+        _voicePickBox.Items.Clear();
+
+        var count = 0;
         foreach (var v in _allVoices)
         {
+            if (lang.Length > 0 && v.LocaleCode != lang) continue;
+            if (gender.Length > 0 && v.Gender != gender) continue;
             if (keyword.Length > 0
                 && !v.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                && !v.FriendlyName.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                && !v.FriendlyName.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                && !v.LocaleName.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                && !v.ToString().Contains(keyword, StringComparison.OrdinalIgnoreCase))
                 continue;
-            _allList.Items.Add(v);
+            _voicePickBox.Items.Add(v);
+            count++;
         }
-        for (var i = 0; i < _allList.Items.Count; i++)
+
+        var countLabel = FindCountLabel();
+        if (countLabel != null)
+            countLabel.Text = count > 0 ? $"筛出 {count} 个" : "没有匹配的音色";
+
+        for (var i = 0; i < _voicePickBox.Items.Count; i++)
         {
-            if (((EdgeVoice)_allList.Items[i]!).Name == selectedName)
+            if (((EdgeVoice)_voicePickBox.Items[i]!).Name == selectedName)
             {
-                _allList.SelectedIndex = i;
+                _voicePickBox.SelectedIndex = i;
                 break;
             }
         }
+    }
+
+    private Label? FindCountLabel(Control? parent = null)
+    {
+        parent ??= this;
+        foreach (Control c in parent.Controls)
+        {
+            if (c is Label { Name: "voiceCountLabel" } found) return found;
+            var nested = FindCountLabel(c);
+            if (nested != null) return nested;
+        }
+        return null;
     }
 
     private void LoadFromConfig()
@@ -374,6 +448,8 @@ internal sealed class SettingsForm : Form
         _syncing = false;
         RefreshMyList();
         RefreshCurrentLabel();
+        FillLanguageCombo();
+        FillVoicePick();
     }
 
     private async Task LoadVoicesAsync()
@@ -390,7 +466,8 @@ internal sealed class SettingsForm : Form
         void Work()
         {
             RefreshMyList();
-            FillAllList();
+            FillLanguageCombo();
+            FillVoicePick();
             RefreshCurrentLabel();
         }
         if (InvokeRequired) BeginInvoke(Work); else Work();

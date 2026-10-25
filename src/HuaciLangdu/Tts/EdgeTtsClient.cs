@@ -6,8 +6,35 @@ using System.Text.Json;
 namespace HuaciLangdu.Tts;
 
 /// <summary>微软免费在线音色的一条信息。</summary>
-internal sealed record EdgeVoice(string Name, string Gender, string FriendlyName)
+internal sealed record EdgeVoice(string Name, string Gender, string FriendlyName, string Locale = "", string LocaleName = "")
 {
+    /// <summary>从音色名解析语言代码（如 zh-CN-XiaoxiaoNeural → zh-CN）。</summary>
+    public string LocaleCode
+    {
+        get
+        {
+            if (Locale.Length > 0) return Locale;
+            var parts = Name.Split('-');
+            return parts.Length >= 2 ? parts[0] + "-" + parts[1] : "";
+        }
+    }
+
+    private static readonly Dictionary<string, string> LocaleZh = new()
+    {
+        ["zh-CN"] = "中文（大陆）", ["zh-TW"] = "中文（台湾）", ["zh-HK"] = "中文（香港）",
+        ["en-US"] = "英语（美国）", ["en-GB"] = "英语（英国）", ["ja-JP"] = "日语",
+        ["ko-KR"] = "韩语", ["fr-FR"] = "法语", ["de-DE"] = "德语", ["es-ES"] = "西班牙语",
+        ["ru-RU"] = "俄语", ["pt-BR"] = "葡萄牙语", ["it-IT"] = "意大利语", ["th-TH"] = "泰语",
+        ["vi-VN"] = "越南语", ["ar-SA"] = "阿拉伯语", ["hi-IN"] = "印地语", ["id-ID"] = "印尼语",
+        ["tr-TR"] = "土耳其语", ["nl-NL"] = "荷兰语", ["pl-PL"] = "波兰语", ["sv-SE"] = "瑞典语",
+    };
+
+    /// <summary>语言下拉框显示：中文（大陆）/ en-CA English (Canada)。</summary>
+    public string LocaleDisplay =>
+        LocaleZh.TryGetValue(LocaleCode, out var zh)
+            ? zh
+            : (LocaleName.Length > 0 ? $"{LocaleCode} {LocaleName}" : LocaleCode);
+
     /// <summary>常见中文音色的中文名（音色库展示用）。</summary>
     private static readonly Dictionary<string, string> ZhAliases = new()
     {
@@ -18,7 +45,7 @@ internal sealed record EdgeVoice(string Name, string Gender, string FriendlyName
         ["Xiaochen"] = "晓辰", ["Xiaomo"] = "晓墨",
     };
 
-    /// <summary>下拉框/菜单里的友好显示：晓晓（中文·女声）。</summary>
+    /// <summary>音色下拉框/菜单里的友好显示：晓晓（中文·女声）。</summary>
     public override string ToString()
     {
         var parts = Name.Split('-');
@@ -94,7 +121,9 @@ internal sealed class EdgeTtsClient : IDisposable
                 if (name.Length == 0) continue;
                 var gender = item.TryGetProperty("Gender", out var g) ? g.GetString() ?? "" : "";
                 var friendly = item.TryGetProperty("FriendlyName", out var f) ? f.GetString() ?? "" : "";
-                list.Add(new EdgeVoice(name, gender, friendly));
+                var locale = item.TryGetProperty("Locale", out var lo) ? lo.GetString() ?? "" : "";
+                var localeName = item.TryGetProperty("LocaleName", out var ln) ? ln.GetString() ?? "" : "";
+                list.Add(new EdgeVoice(name, gender, friendly, locale, localeName));
             }
             return list.Count > 0 ? list : null;
         }
