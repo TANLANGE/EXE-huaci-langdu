@@ -9,6 +9,7 @@
     <RootNamespace>HuaciLangdu</RootNamespace>
     <AssemblyName>HuaciLangdu</AssemblyName>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Version>0.1.0</Version>
     <AssemblyTitle>划词朗读</AssemblyTitle>
     <Product>划词朗读</Product>
