@@ -6,21 +6,24 @@ namespace HuaciLangdu.Capture;
 
 /// <summary>
 /// 借取选区文字：备份剪贴板 → 模拟 Ctrl+C → 读取 → 还原剪贴板。
+/// 全部重活在后台 STA 线程做，界面线程零负担（这是不卡鼠标的关键）。
 /// 以及真 Ctrl+C 监听（复制即读模式）。
 /// </summary>
 internal sealed class SelectionCapture : IDisposable
 {
+    private const long CaptureThrottleMs = 700;
+
     private readonly MouseHook _mouseHook = new();
     private readonly HotkeyManager _hotkey = new();
     private ClipboardWatcher? _clipboardWatcher;
-    private System.Windows.Forms.Timer? _debounceTimer;
-    private bool _simulating;
+    private long _lastCaptureMs; // 0 = 尚未抓取过
+    private volatile bool _disposed;
 
     public TriggerMode Mode { get; set; } = TriggerMode.Auto;
     public string Hotkey { get; set; } = "Ctrl+Shift+Space";
     public bool Paused { get; set; }
 
-    /// <summary>捕获到新选区文本（已由调用方去重；在 UI 线程触发）。</summary>
+    /// <summary>捕获到新选区文本（订阅方自行处理线程切换）。</summary>
     public event Action<string>? TextCaptured;
 
     /// <summary>热键注册失败（被占用），UI 提示用。</summary>
@@ -28,18 +31,12 @@ internal sealed class SelectionCapture : IDisposable
 
     public void Start()
     {
-        _debounceTimer = new System.Windows.Forms.Timer { Interval = 400 };
-        _debounceTimer.Tick += (_, _) =>
-        {
-            _debounceTimer!.Stop();
-            CaptureSelection();
-        };
-        _mouseHook.LeftButtonUp += OnLeftButtonUp;
-        _mouseHook.Install();
+        _mouseHook.SelectionFinished += OnSelectionFinished;
         _hotkey.Pressed += OnHotkeyPressed;
         ApplyMode();
     }
 
+    /// <summary>按当前模式装卸钩子：自动读才需要鼠标钩子，快捷键/复制模式完全不装。</summary>
     public void ApplyMode()
     {
         _hotkey.Unregister();
@@ -48,11 +45,16 @@ internal sealed class SelectionCapture : IDisposable
 
         switch (Mode)
         {
+            case TriggerMode.Auto:
+                _mouseHook.Install();
+                break;
             case TriggerMode.Hotkey:
+                _mouseHook.Uninstall();
                 if (!_hotkey.Register(Hotkey))
                     HotkeyConflict?.Invoke();
                 break;
             case TriggerMode.Copy:
+                _mouseHook.Uninstall();
                 _clipboardWatcher = new ClipboardWatcher();
                 _clipboardWatcher.ClipboardChanged += OnRealClipboardChange;
                 _clipboardWatcher.Start();
@@ -70,82 +72,120 @@ internal sealed class SelectionCapture : IDisposable
         }
     }
 
-    private void OnLeftButtonUp()
+    private void OnSelectionFinished()
     {
         if (Paused || Mode != TriggerMode.Auto) return;
-        _debounceTimer?.Stop();
-        _debounceTimer?.Start(); // 防抖：停止划词 400ms 后才动手
+        ScheduleCapture();
     }
 
     private void OnHotkeyPressed()
     {
         if (Paused) return;
-        CaptureSelection();
+        ScheduleCapture();
     }
 
     private void OnRealClipboardChange(string? text)
     {
-        if (Paused || _simulating) return; // 我们自己模拟的复制不算
+        if (Paused) return;
         if (string.IsNullOrEmpty(text)) return;
         TextCaptured?.Invoke(text);
     }
 
-    /// <summary>模拟 Ctrl+C 抓取当前选区（必须在 UI/STA 线程调用）。</summary>
-    private async void CaptureSelection()
+    /// <summary>节流后把抓取工作丢给后台 STA 线程（界面线程立刻返回，不拖累鼠标）。</summary>
+    private void ScheduleCapture()
     {
-        if (_simulating) return;
-        _simulating = true;
+        if (_disposed) return;
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref _lastCaptureMs);
+        if (last != 0 && now - last < CaptureThrottleMs)
+        {
+            DebugLog.Write($"节流拦截（距上次 {(now - last)}ms）");
+            return;
+        }
+        Interlocked.Exchange(ref _lastCaptureMs, now);
+        DebugLog.Write("安排后台抓取");
+
+        var thread = new Thread(CaptureWorker)
+        {
+            IsBackground = true,
+            Name = "HuaciLangdu.Capture",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    /// <summary>后台 STA 线程：完整执行借取流程，失败静默放弃本次。</summary>
+    private void CaptureWorker()
+    {
         try
         {
-            // 备份剪贴板（含文件等非文本格式，读完尽量原样还原）
-            var backup = Clipboard.GetDataObject();
+            DebugLog.Write("worker: 启动");
+            PumpSleep(120); // 等应用把选区落实（带消息泵，剪贴板 OLE 不会挂死）
 
-            keybd_event(VkControl, 0, 0, UIntPtr.Zero);
-            keybd_event((byte)'C', 0, 0, UIntPtr.Zero);
-            keybd_event((byte)'C', 0, KeyeventfKeyup, UIntPtr.Zero);
-            keybd_event(VkControl, 0, KeyeventfKeyup, UIntPtr.Zero);
+            var backup = Safe(() => Clipboard.GetDataObject());
+            DebugLog.Write($"worker: 已备份剪贴板(空={backup == null})");
 
-            await Task.Delay(150);
-            var text = SafeGetClipboardText();
+            SendCtrlC();
+            DebugLog.Write("worker: 已发送 Ctrl+C");
+
+            PumpSleep(180);
+            var text = Safe(() => Clipboard.ContainsText() ? Clipboard.GetText() : null);
             if (string.IsNullOrEmpty(text))
             {
-                await Task.Delay(250);
-                text = SafeGetClipboardText();
+                PumpSleep(250);
+                text = Safe(() => Clipboard.ContainsText() ? Clipboard.GetText() : null);
             }
+            DebugLog.Write($"worker: 读到文本(空={string.IsNullOrEmpty(text)})");
 
-            RestoreClipboard(backup);
+            if (backup != null)
+                SafeRun(() => Clipboard.SetDataObject(backup, true));
+            DebugLog.Write("worker: 已还原剪贴板");
 
-            if (!string.IsNullOrEmpty(text))
+            if (!string.IsNullOrEmpty(text) && !_disposed)
                 TextCaptured?.Invoke(text);
         }
         catch (Exception ex)
         {
             DebugLog.Write($"捕获失败: {ex.Message}");
         }
-        finally
+    }
+
+    /// <summary>可中断的等待，同时泵消息（STA 线程做剪贴板 OLE 必须泵，否则偶发死锁）。</summary>
+    private static void PumpSleep(int milliseconds)
+    {
+        var until = Environment.TickCount64 + milliseconds;
+        while (Environment.TickCount64 < until && !Environment.HasShutdownStarted)
         {
-            _simulating = false;
+            Application.DoEvents();
+            Thread.Sleep(15);
         }
     }
 
-    private static string? SafeGetClipboardText()
+    private static void SendCtrlC()
+    {
+        keybd_event(VkControl, 0, 0, UIntPtr.Zero);
+        keybd_event((byte)'C', 0, 0, UIntPtr.Zero);
+        keybd_event((byte)'C', 0, KeyeventfKeyup, UIntPtr.Zero);
+        keybd_event(VkControl, 0, KeyeventfKeyup, UIntPtr.Zero);
+    }
+
+    private static T? Safe<T>(Func<T?> action) where T : class
     {
         try
         {
-            return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+            return action();
         }
         catch
         {
-            return null; // 剪贴板被占用等
+            return null; // 剪贴板被占用等 → 放弃
         }
     }
 
-    private static void RestoreClipboard(IDataObject? backup)
+    private static void SafeRun(Action action)
     {
         try
         {
-            if (backup != null)
-                Clipboard.SetDataObject(backup, true);
+            action();
         }
         catch
         {
@@ -155,7 +195,7 @@ internal sealed class SelectionCapture : IDisposable
 
     public void Dispose()
     {
-        _debounceTimer?.Dispose();
+        _disposed = true;
         _mouseHook.Dispose();
         _hotkey.Dispose();
         _clipboardWatcher?.Dispose();

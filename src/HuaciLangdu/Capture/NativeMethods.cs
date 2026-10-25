@@ -7,6 +7,7 @@ internal static class NativeMethods
 {
     internal const int WhKeyboardLl = 13;
     internal const int WhMouseLl = 14;
+    internal const int WmLButtonDown = 0x0201;
     internal const int WmLButtonUp = 0x0202;
     internal const int WmKeyDown = 0x0100;
     internal const int WmHotkey = 0x0312;
@@ -70,4 +71,7 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     internal static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetDoubleClickTime();
 }

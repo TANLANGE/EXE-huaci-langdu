@@ -22,6 +22,14 @@ internal sealed class EscHook : IDisposable
         _hook = SetWindowsHookEx(WhKeyboardLl, _proc, GetModuleHandle(mainModule.ModuleName), 0);
     }
 
+    public void Uninstall()
+    {
+        if (_hook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(_hook);
+        _hook = IntPtr.Zero;
+        GC.KeepAlive(_proc);
+    }
+
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode >= 0 && (int)wParam == WmKeyDown)
@@ -35,13 +43,5 @@ internal sealed class EscHook : IDisposable
         return CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
-    public void Dispose()
-    {
-        if (_hook != IntPtr.Zero)
-        {
-            UnhookWindowsHookEx(_hook);
-            _hook = IntPtr.Zero;
-        }
-        GC.KeepAlive(_proc);
-    }
+    public void Dispose() => Uninstall();
 }

@@ -92,9 +92,8 @@ internal sealed class TrayAppContext : ApplicationContext
         });
         _capture.Start();
 
-        // Esc 停止朗读
+        // Esc 停止朗读：只在朗读期间挂键盘监听，平时不打扰（见 SetSpeakingState）
         _escHook.EscPressed += () => _router.Stop();
-        _escHook.Install();
 
         // 二次启动 → 唤起设置窗（必须切回界面线程：WinForms 不允许在后台线程建窗）
         _singleInstance.StartListening(() => BeginInvokeOnUi(() =>
@@ -129,6 +128,8 @@ internal sealed class TrayAppContext : ApplicationContext
     private void SetSpeakingState(bool speaking)
     {
         _isSpeaking = speaking;
+        // 只在朗读期间挂 Esc 键盘钩子，其余时间系统键盘零负担
+        if (speaking) _escHook.Install(); else _escHook.Uninstall();
         _tray.Icon = speaking ? _iconSpeaking : _iconIdle;
         if (!speaking) _lastSpoken = null; // 允许再次朗读相同内容
     }
