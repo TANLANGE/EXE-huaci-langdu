@@ -5,34 +5,50 @@ using HuaciLangdu.Tts;
 
 namespace HuaciLangdu.Ui;
 
-/// <summary>一页式设置窗：触发方式 / 热键 / 音色 / 语速 / 自启 / 试听。</summary>
+/// <summary>设置窗：「基本」+「音色库」两个分页。</summary>
 internal sealed class SettingsForm : Form
 {
+    private const string PreviewSentence = "你好，这是当前音色的试听效果。划词朗读，随选随听。";
+
     private readonly AppConfig _config;
     private readonly SpeakerRouter _router;
     private readonly SelectionCapture _capture;
+    private readonly Func<Task<List<EdgeVoice>>>? _voicesProvider;
 
+    // 基本页
     private readonly RadioButton _radioAuto = new() { Text = "划完词自动读", AutoSize = true };
     private readonly RadioButton _radioHotkey = new() { Text = "按快捷键读（默认 Ctrl+Shift+空格，可改）", AutoSize = true };
     private readonly RadioButton _radioCopy = new() { Text = "复制（Ctrl+C）即读", AutoSize = true };
     private readonly TextBox _hotkeyBox = new() { Width = 160, ReadOnly = true, BackColor = SystemColors.Window };
     private readonly Label _hotkeyHint = new() { AutoSize = true, ForeColor = Color.Gray, Text = "点一下框，然后按新组合键" };
-    private readonly ComboBox _voiceBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 248 };
-    private readonly Button _previewBtn = new() { Text = "试听", AutoSize = true };
-    private readonly TrackBar _rateSlider = new() { Minimum = 1, Maximum = 30, TickFrequency = 1, Width = 240, AutoSize = true };
+    private readonly TrackBar _rateSlider = new() { Minimum = 1, Maximum = 30, TickFrequency = 1, Width = 230, AutoSize = true };
     private readonly NumericUpDown _rateNum = new() { Minimum = 0.1M, Maximum = 3.0M, Increment = 0.1M, DecimalPlaces = 1, Width = 70 };
     private readonly CheckBox _autostart = new() { Text = "开机自动启动", AutoSize = true };
+
+    // 音色库页
+    private readonly Label _currentVoiceLabel = new() { AutoSize = true, Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold), Padding = new Padding(4, 6, 0, 0) };
+    private readonly ListBox _myList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly ListBox _allList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly TextBox _searchBox = new() { Width = 200, PlaceholderText = "搜索音色，如：晓晓 / Yunxi / 日语" };
+    private readonly Button _useBtn = new() { Text = "设为当前", AutoSize = true };
+    private readonly Button _previewMyBtn = new() { Text = "试听", AutoSize = true };
+    private readonly Button _removeBtn = new() { Text = "移除", AutoSize = true };
+    private readonly Button _previewAllBtn = new() { Text = "试听", AutoSize = true, Enabled = false };
+    private readonly Button _addBtn = new() { Text = "添加到我的音色", AutoSize = true, Enabled = false };
+
     private readonly Button _helpBtn = new() { Text = "使用说明", AutoSize = true };
     private readonly Button _closeBtn = new() { Text = "关闭", AutoSize = true };
 
-    private List<EdgeVoice> _voices = new(EdgeTtsClient.FallbackVoices);
+    private List<EdgeVoice> _allVoices = new(EdgeTtsClient.FallbackVoices);
     private bool _syncing;
 
-    public SettingsForm(AppConfig config, SpeakerRouter router, SelectionCapture capture)
+    public SettingsForm(AppConfig config, SpeakerRouter router, SelectionCapture capture,
+        Func<Task<List<EdgeVoice>>>? voicesProvider = null)
     {
         _config = config;
         _router = router;
         _capture = capture;
+        _voicesProvider = voicesProvider;
 
         Text = "划词朗读 · 设置";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -40,7 +56,7 @@ internal sealed class SettingsForm : Form
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9F);
-        ClientSize = new Size(460, 360);
+        ClientSize = new Size(540, 470);
 
         BuildLayout();
         WireEvents();
@@ -50,12 +66,27 @@ internal sealed class SettingsForm : Form
 
     private void BuildLayout()
     {
-        var panel = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            Padding = new Padding(12),
-        };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(8) };
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        tabs.TabPages.Add(BuildBasicTab());
+        tabs.TabPages.Add(BuildVoiceTab());
+        root.Controls.Add(tabs, 0, 0);
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        bottom.Controls.Add(_closeBtn);
+        bottom.Controls.Add(_helpBtn);
+        root.Controls.Add(bottom, 0, 1);
+
+        Controls.Add(root);
+    }
+
+    private TabPage BuildBasicTab()
+    {
+        var page = new TabPage("基本");
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(10) };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
@@ -68,20 +99,65 @@ internal sealed class SettingsForm : Form
             panel.Controls.Add(control, 1, row);
         }
 
-        // 触发方式（三选一占三行）
         var triggerGroup = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Dock = DockStyle.Fill };
         triggerGroup.Controls.AddRange(new Control[] { _radioAuto, _radioHotkey, _radioCopy });
         AddRow("触发方式", triggerGroup, 78);
-        AddRow("快捷键", BuildFlow(_hotkeyBox, _hotkeyHint));
-        AddRow("音色", BuildFlow(_voiceBox, _previewBtn));
-        AddRow("语速", BuildFlow(_rateSlider, new Label { Text = "倍", AutoSize = true, Padding = new Padding(4, 6, 0, 0) }, _rateNum));
+        AddRow("快捷键", Flow(_hotkeyBox, _hotkeyHint));
+        AddRow("语速", Flow(_rateSlider, new Label { Text = "倍", AutoSize = true, Padding = new Padding(4, 6, 0, 0) }, _rateNum));
         AddRow("启动", _autostart);
-        AddRow("", BuildFlow(_helpBtn, _closeBtn), 40);
-
-        Controls.Add(panel);
+        page.Controls.Add(panel);
+        return page;
     }
 
-    private static Control BuildFlow(params Control[] controls)
+    private TabPage BuildVoiceTab()
+    {
+        var page = new TabPage("音色库");
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(10) };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        _currentVoiceLabel.Text = "当前音色：—";
+        root.Controls.Add(_currentVoiceLabel, 0, 0);
+
+        // 我的音色
+        var myGroup = new GroupBox { Text = "我的音色（划词朗读时可选）", Dock = DockStyle.Fill };
+        var myLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
+        myLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        myLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+        myLayout.Controls.Add(_myList, 0, 0);
+        var myBtns = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(6) };
+        myBtns.Controls.AddRange(new Control[] { _useBtn, _previewMyBtn, _removeBtn });
+        myLayout.Controls.Add(myBtns, 1, 0);
+        myGroup.Controls.Add(myLayout);
+        root.Controls.Add(myGroup, 0, 1);
+
+        // 在线音色库
+        var allGroup = new GroupBox { Text = "在线音色库（可先试听，中意的添加进来）", Dock = DockStyle.Fill };
+        var allLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        allLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        allLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var searchRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, Dock = DockStyle.Fill, WrapContents = false };
+        searchRow.Controls.Add(_searchBox);
+        searchRow.Controls.Add(new Label { Text = "共 300+ 音色", AutoSize = true, Padding = new Padding(8, 6, 0, 0), ForeColor = Color.Gray });
+        allLayout.Controls.Add(searchRow, 0, 0);
+        var allBottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        allBottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        allBottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        allBottom.Controls.Add(_allList, 0, 0);
+        var allBtns = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, WrapContents = false };
+        allBtns.Controls.Add(_addBtn);
+        allBtns.Controls.Add(_previewAllBtn);
+        allBottom.Controls.Add(allBtns, 0, 1);
+        allLayout.Controls.Add(allBottom, 0, 1);
+        allGroup.Controls.Add(allLayout);
+        root.Controls.Add(allGroup, 0, 2);
+
+        page.Controls.Add(root);
+        return page;
+    }
+
+    private static Control Flow(params Control[] controls)
     {
         var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(0, 3, 0, 0) };
         flow.Controls.AddRange(controls);
@@ -116,21 +192,6 @@ internal sealed class SettingsForm : Form
             e.SuppressKeyPress = true;
         };
 
-        _voiceBox.SelectedIndexChanged += (_, _) =>
-        {
-            if (_syncing || _voiceBox.SelectedItem is not EdgeVoice voice) return;
-            _config.Voice = voice.Name;
-            _config.Save();
-            _router.Voice = voice.Name;
-        };
-
-        _previewBtn.Click += (_, _) =>
-        {
-            _router.Voice = _config.Voice;
-            _router.RateMultiplier = _config.Rate;
-            _ = _router.SpeakAsync("你好，这是当前音色和语速的试听效果。");
-        };
-
         _rateSlider.ValueChanged += (_, _) =>
         {
             if (_syncing) return;
@@ -153,6 +214,65 @@ internal sealed class SettingsForm : Form
             Autostart.SetEnabled(_autostart.Checked);
             _config.AutoStart = _autostart.Checked;
             _config.Save();
+        };
+
+        // 音色库
+        _myList.SelectedIndexChanged += (_, _) => UpdateVoiceButtons();
+        _allList.SelectedIndexChanged += (_, _) =>
+        {
+            var has = _allList.SelectedItem is EdgeVoice;
+            _previewAllBtn.Enabled = has;
+            _addBtn.Enabled = has;
+        };
+        _searchBox.TextChanged += (_, _) => FillAllList();
+
+        _useBtn.Click += (_, _) =>
+        {
+            if (_myList.SelectedItem is not EdgeVoice v) return;
+            _config.Voice = v.Name;
+            _config.Save();
+            _router.Voice = v.Name;
+            RefreshCurrentLabel();
+        };
+        _previewMyBtn.Click += (_, _) =>
+        {
+            if (_myList.SelectedItem is EdgeVoice v) _router.SpeakAsync(PreviewSentence, v.Name);
+        };
+        _previewAllBtn.Click += (_, _) =>
+        {
+            if (_allList.SelectedItem is EdgeVoice v) _router.SpeakAsync(PreviewSentence, v.Name);
+        };
+        _removeBtn.Click += (_, _) =>
+        {
+            if (_myList.SelectedItem is not EdgeVoice v) return;
+            var mine = _config.GetMyVoices();
+            if (mine.Count <= 1)
+            {
+                MessageBox.Show(this, "至少保留一个音色。", "划词朗读", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            mine.Remove(v.Name);
+            _config.MyVoices = mine;
+            if (_config.Voice == v.Name)
+            {
+                _config.Voice = mine[0];
+                _router.Voice = mine[0];
+            }
+            _config.Save();
+            RefreshMyList();
+            RefreshCurrentLabel();
+        };
+        _addBtn.Click += (_, _) =>
+        {
+            if (_allList.SelectedItem is not EdgeVoice v) return;
+            var mine = _config.GetMyVoices();
+            if (!mine.Contains(v.Name))
+            {
+                mine.Add(v.Name);
+                _config.MyVoices = mine;
+                _config.Save();
+            }
+            RefreshMyList();
         };
 
         _helpBtn.Click += (_, _) => MessageBox.Show(this, TrayAppContext.HelpText, "使用说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -183,6 +303,64 @@ internal sealed class SettingsForm : Form
         _router.RateMultiplier = _config.Rate;
     }
 
+    private void UpdateVoiceButtons()
+    {
+        var has = _myList.SelectedItem is EdgeVoice;
+        _useBtn.Enabled = has;
+        _previewMyBtn.Enabled = has;
+        _removeBtn.Enabled = has;
+    }
+
+    private void RefreshCurrentLabel()
+    {
+        var current = _allVoices.FirstOrDefault(v => v.Name == _config.Voice);
+        _currentVoiceLabel.Text = $"当前音色：{current?.ToString() ?? _config.Voice}";
+    }
+
+    private void RefreshMyList()
+    {
+        var selectedName = (_myList.SelectedItem as EdgeVoice)?.Name;
+        _myList.Items.Clear();
+        foreach (var name in _config.GetMyVoices())
+        {
+            var v = _allVoices.FirstOrDefault(x => x.Name == name);
+            _myList.Items.Add(v ?? new EdgeVoice(name, "", name));
+        }
+        for (var i = 0; i < _myList.Items.Count; i++)
+        {
+            if (((EdgeVoice)_myList.Items[i]!).Name == selectedName)
+            {
+                _myList.SelectedIndex = i;
+                break;
+            }
+        }
+        if (_myList.SelectedIndex < 0 && _myList.Items.Count > 0) _myList.SelectedIndex = 0;
+        UpdateVoiceButtons();
+    }
+
+    private void FillAllList()
+    {
+        var keyword = _searchBox.Text.Trim();
+        var selectedName = (_allList.SelectedItem as EdgeVoice)?.Name;
+        _allList.Items.Clear();
+        foreach (var v in _allVoices)
+        {
+            if (keyword.Length > 0
+                && !v.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                && !v.FriendlyName.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                continue;
+            _allList.Items.Add(v);
+        }
+        for (var i = 0; i < _allList.Items.Count; i++)
+        {
+            if (((EdgeVoice)_allList.Items[i]!).Name == selectedName)
+            {
+                _allList.SelectedIndex = i;
+                break;
+            }
+        }
+    }
+
     private void LoadFromConfig()
     {
         _syncing = true;
@@ -194,35 +372,26 @@ internal sealed class SettingsForm : Form
         _rateNum.Value = (decimal)_config.Rate;
         _autostart.Checked = Autostart.IsEnabled();
         _syncing = false;
+        RefreshMyList();
+        RefreshCurrentLabel();
     }
 
     private async Task LoadVoicesAsync()
     {
-        var voices = await Task.Run(() => EdgeTtsClient.FetchVoicesAsync());
-        if (voices is { Count: > 0 })
-            _voices = voices;
-        FillVoiceBox();
-    }
-
-    private void FillVoiceBox()
-    {
+        try
+        {
+            if (_voicesProvider != null)
+                _allVoices = await _voicesProvider();
+        }
+        catch
+        {
+            // 保持内置短名单
+        }
         void Work()
         {
-            _syncing = true;
-            _voiceBox.Items.Clear();
-            EdgeVoice? current = null;
-            foreach (var v in _voices)
-            {
-                _voiceBox.Items.Add(v);
-                if (v.Name == _config.Voice) current = v;
-            }
-            current ??= _voices.Count > 0 ? _voices[0] : null;
-            if (current != null)
-            {
-                _voiceBox.SelectedItem = current;
-                _router.Voice = current.Name;
-            }
-            _syncing = false;
+            RefreshMyList();
+            FillAllList();
+            RefreshCurrentLabel();
         }
         if (InvokeRequired) BeginInvoke(Work); else Work();
     }

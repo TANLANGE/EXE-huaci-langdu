@@ -24,6 +24,18 @@ internal sealed class AppConfig
     public double Rate { get; set; } = 1.0;
     public bool AutoStart { get; set; }
 
+    /// <summary>「我的音色」收藏：默认只有晓晓和云希，其余在设置的音色库分页里添加。</summary>
+    public List<string>? MyVoices { get; set; }
+
+    public static readonly string[] DefaultVoices = { "zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural" };
+
+    public List<string> GetMyVoices()
+    {
+        if (MyVoices is { Count: > 0 }) return MyVoices;
+        MyVoices = new List<string>(DefaultVoices);
+        return MyVoices;
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,

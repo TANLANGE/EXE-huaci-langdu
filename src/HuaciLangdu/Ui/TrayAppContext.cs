@@ -14,7 +14,9 @@ internal sealed class TrayAppContext : ApplicationContext
         "· 划词朗读：在任何软件里选中一段文字，停顿半秒自动念出来（当前触发方式：划完自动读）。\n" +
         "· 停止朗读：按一下 Esc；划一段新的词会自动换读新的。\n" +
         "· 网址和邮箱会念成「链接」两个字；逗号句号保留当停顿，其他符号全部过滤。\n" +
-        "· 语速可在 0.1 ~ 3.0 倍之间调节，音色可选，均在设置窗里「试听」确认。\n" +
+        "· 语速可在 0.1 ~ 3.0 倍之间调节；音色在设置窗「音色库」分页里挑选，每个都能试听，\n" +
+        "  默认收藏了晓晓和云希，听中意的点「添加到我的音色」。\n" +
+        "· 同一段文字完整读完后不会重复读；Esc 打断过的，重新划词会再读。\n" +
         "· 断网时自动切换成系统声音顶上。\n" +
         "· 双击托盘图标打开设置窗；右键托盘图标可快速切换选项。\n" +
         "· 退出程序：托盘图标右键 → 退出。";
@@ -55,6 +57,15 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             DebugLog.Write(speaking ? "▶ 进入朗读状态" : "■ 朗读结束");
             BeginInvokeOnUi(() => SetSpeakingState(speaking));
+        };
+        _router.SpeechFinished += (text, completed) =>
+        {
+            DebugLog.Write($"朗读收尾: 完整读完={completed}");
+            // 只读一次：完整读过的段落不再重复；Esc 打断的允许重选后再读
+            if (!completed && string.Equals(text, _lastSpoken, StringComparison.Ordinal))
+            {
+                _lastSpoken = null;
+            }
         };
         _router.FallbackNotified += message =>
         {
@@ -131,7 +142,8 @@ internal sealed class TrayAppContext : ApplicationContext
         // 只在朗读期间挂 Esc 键盘钩子，其余时间系统键盘零负担
         if (speaking) _escHook.Install(); else _escHook.Uninstall();
         _tray.Icon = speaking ? _iconSpeaking : _iconIdle;
-        if (!speaking) _lastSpoken = null; // 允许再次朗读相同内容
+        // 注意：_lastSpoken 不在这里清除——完整读完的段落保持去重（只读一次），
+        // 被 Esc 打断的由 SpeechFinished 处理。
     }
 
     private void BeginInvokeOnUi(Action action)
@@ -276,35 +288,53 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private async Task FillVoiceMenuAsync(ToolStripMenuItem placeholder)
     {
-        var voices = await Task.Run(() => EdgeTtsClient.FetchVoicesAsync())
-                     ?? new List<EdgeVoice>(EdgeTtsClient.FallbackVoices);
+        var all = await GetVoicesAsync();
         void Work()
         {
             _voiceMenu.DropDownItems.Clear();
-            foreach (var voice in voices)
+            // 只显示「我的音色」（默认晓晓/云希），其他在设置的音色库分页里添加
+            foreach (var name in _config.GetMyVoices())
             {
-                var item = new ToolStripMenuItem(voice.ToString()) { Tag = voice.Name };
-                var captured = voice;
+                var v = all.FirstOrDefault(x => x.Name == name);
+                var item = new ToolStripMenuItem(v?.ToString() ?? name) { Tag = name };
+                var captured = name;
                 item.Click += (_, _) =>
                 {
-                    _config.Voice = captured.Name;
+                    _config.Voice = captured;
                     _config.Save();
-                    _router.Voice = captured.Name;
+                    _router.Voice = captured;
                     var owner = _tray.ContextMenuStrip;
                     if (owner != null) RefreshMenuChecks(owner);
                 };
                 _voiceMenu.DropDownItems.Add(item);
             }
-            var owner = _tray.ContextMenuStrip;
-            if (owner != null) RefreshMenuChecks(owner);
+            _voiceMenu.DropDownItems.Add(new ToolStripSeparator());
+            var more = new ToolStripMenuItem("打开设置，添加更多音色…");
+            more.Click += (_, _) => OpenSettings();
+            _voiceMenu.DropDownItems.Add(more);
+
+            var owner2 = _tray.ContextMenuStrip;
+            if (owner2 != null) RefreshMenuChecks(owner2);
         }
         if (_voiceMenu.DropDown.InvokeRequired) _voiceMenu.DropDown.BeginInvoke(Work); else Work();
     }
 
+    private Task<List<EdgeVoice>?>? _voicesCache;
+
+    /// <summary>在线音色全表（缓存；失败退回内置短名单）。</summary>
+    internal async Task<List<EdgeVoice>> GetVoicesAsync()
+    {
+        _voicesCache ??= Task.Run(() => EdgeTtsClient.FetchVoicesAsync());
+        var list = await _voicesCache.ConfigureAwait(false);
+        return list is { Count: > 0 }
+            ? list
+            : new List<EdgeVoice>(EdgeTtsClient.FallbackVoices);
+    }
+
     private void OpenSettings()
     {
-        _settingsForm ??= new SettingsForm(_config, _router, _capture);
-        if (_settingsForm.IsDisposed) _settingsForm = new SettingsForm(_config, _router, _capture);
+        _settingsForm ??= new SettingsForm(_config, _router, _capture, GetVoicesAsync);
+        if (_settingsForm.IsDisposed) _settingsForm = new SettingsForm(_config, _router, _capture, GetVoicesAsync);
         _settingsForm.Show();
         _settingsForm.BringToFront();
         _settingsForm.WindowState = FormWindowState.Normal;

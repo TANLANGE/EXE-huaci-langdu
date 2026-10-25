@@ -17,11 +17,28 @@ internal sealed class SpeakerRouter : IDisposable
     /// <summary>朗读状态变化（true=开始读，false=结束）；在后台线程触发，UI 侧自行调度回界面线程。</summary>
     public event Action<bool>? SpeakingChanged;
 
+    /// <summary>一段朗读结束（文本, 是否完整读完）。Esc 打断或被新文本顶掉时 completed=false。</summary>
+    public event Action<string, bool>? SpeechFinished;
+
     /// <summary>降级发生时携带提示文案（是否弹气泡由 UI 决定）。</summary>
     public event Action<string>? FallbackNotified;
 
-    /// <summary>开始朗读：自动打断上一段。</summary>
-    public async Task SpeakAsync(string text)
+    /// <summary>开始朗读：立即打断上一段，然后读新的（可临时指定音色/语速，用于试听）。</summary>
+    public Task SpeakAsync(string text, string? voiceOverride = null, double? rateOverride = null)
+    {
+        InterruptCurrent();
+        return SpeakCoreAsync(text, voiceOverride ?? Voice, rateOverride ?? RateMultiplier);
+    }
+
+    /// <summary>打断当前朗读并停下播放（Esc / 新文本顶替）。</summary>
+    public void InterruptCurrent()
+    {
+        try { _cts?.Cancel(); } catch { /* 忽略 */ }
+        _player.Stop();
+        _sapi.Stop();
+    }
+
+    private async Task SpeakCoreAsync(string text, string voice, double rate)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -30,13 +47,14 @@ internal sealed class SpeakerRouter : IDisposable
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
+            var completed = false;
             SpeakingChanged?.Invoke(true);
             try
             {
                 try
                 {
-                    var mp3 = await _edge.SynthesizeAsync(text, Voice, RateMultiplier, ct).ConfigureAwait(false);
-                    DebugLog.Write($"在线合成成功 {mp3.Length} 字节 voice={Voice}");
+                    var mp3 = await _edge.SynthesizeAsync(text, voice, rate, ct).ConfigureAwait(false);
+                    DebugLog.Write($"在线合成成功 {mp3.Length} 字节 voice={voice}");
                     ct.ThrowIfCancellationRequested();
                     var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     void OnFinished() => done.TrySetResult();
@@ -45,6 +63,7 @@ internal sealed class SpeakerRouter : IDisposable
                     {
                         _player.Play(mp3);
                         await done.Task.WaitAsync(ct).ConfigureAwait(false);
+                        completed = true; // 自然播完
                     }
                     finally
                     {
@@ -57,6 +76,7 @@ internal sealed class SpeakerRouter : IDisposable
                 }
                 catch (Exception ex)
                 {
+                    DebugLog.Write($"在线失败({ex.Message})，降级系统声音");
                     FallbackNotified?.Invoke($"在线音色暂不可用（{ex.Message}），已改用系统声音");
                     ct.ThrowIfCancellationRequested();
                     var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -64,8 +84,9 @@ internal sealed class SpeakerRouter : IDisposable
                     _sapi.Finished += OnFinished;
                     try
                     {
-                        _sapi.Speak(text, RateMultiplier);
+                        _sapi.Speak(text, rate);
                         await done.Task.WaitAsync(ct).ConfigureAwait(false);
+                        completed = true;
                     }
                     finally
                     {
@@ -75,6 +96,7 @@ internal sealed class SpeakerRouter : IDisposable
             }
             finally
             {
+                SpeechFinished?.Invoke(text, completed);
                 SpeakingChanged?.Invoke(false);
             }
         }
@@ -89,12 +111,7 @@ internal sealed class SpeakerRouter : IDisposable
     }
 
     /// <summary>立即停止当前朗读（Esc / 停止按钮）。</summary>
-    public void Stop()
-    {
-        try { _cts?.Cancel(); } catch { /* 忽略 */ }
-        _player.Stop();
-        _sapi.Stop();
-    }
+    public void Stop() => InterruptCurrent();
 
     public void Dispose()
     {

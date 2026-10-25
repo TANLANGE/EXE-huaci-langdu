@@ -8,15 +8,27 @@ namespace HuaciLangdu.Tts;
 /// <summary>微软免费在线音色的一条信息。</summary>
 internal sealed record EdgeVoice(string Name, string Gender, string FriendlyName)
 {
-    /// <summary>下拉框/菜单里的友好显示：Xiaoxiao（中文·女声）。</summary>
+    /// <summary>常见中文音色的中文名（音色库展示用）。</summary>
+    private static readonly Dictionary<string, string> ZhAliases = new()
+    {
+        ["Xiaoxiao"] = "晓晓", ["Yunxi"] = "云希", ["Xiaoyi"] = "晓伊",
+        ["Yunjian"] = "云健", ["Yunxia"] = "云夏", ["Yunyang"] = "云扬",
+        ["Yunze"] = "云泽", ["Xiaobei"] = "晓北", ["Xiaoni"] = "晓妮",
+        ["Yunfeng"] = "云枫", ["Xiaomeng"] = "晓梦",
+        ["Xiaochen"] = "晓辰", ["Xiaomo"] = "晓墨",
+    };
+
+    /// <summary>下拉框/菜单里的友好显示：晓晓（中文·女声）。</summary>
     public override string ToString()
     {
         var parts = Name.Split('-');
         var alias = parts.Length > 0 ? parts[^1].Replace("Neural", "") : Name;
-        var locale = parts.Length > 1 ? parts[0] + "-" + parts[1] : "";
-        var zh = locale.StartsWith("zh") ? "中文" : locale;
+        var zh = parts.Length > 1 && parts[0] == "zh" ? "中文"
+            : parts.Length > 1 ? parts[0] + "-" + parts[1] : "";
+        var display = ZhAliases.TryGetValue(alias, out var cn) ? cn : alias;
         var gender = Gender == "Female" ? "女声" : Gender == "Male" ? "男声" : "";
-        return $"{alias}（{zh}·{gender}）";
+        var suffix = gender.Length > 0 ? $"·{gender}" : "";
+        return $"{display}（{zh}{suffix}）";
     }
 }
 
