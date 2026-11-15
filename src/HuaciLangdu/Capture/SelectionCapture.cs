@@ -103,9 +103,10 @@ internal sealed class SelectionCapture : IDisposable
             return;
         }
         Interlocked.Exchange(ref _lastCaptureMs, now);
-        DebugLog.Write("安排后台抓取");
+        var seqTrigger = GetClipboardSequenceNumber(); // 触发瞬间的剪贴板指纹
+        DebugLog.Write($"安排后台抓取 seq={seqTrigger}");
 
-        var thread = new Thread(CaptureWorker)
+        var thread = new Thread(() => CaptureWorker(seqTrigger))
         {
             IsBackground = true,
             Name = "HuaciLangdu.Capture",
@@ -114,35 +115,21 @@ internal sealed class SelectionCapture : IDisposable
         thread.Start();
     }
 
-    /// <summary>后台 STA 线程：完整执行借取流程，失败静默放弃本次。</summary>
-    private void CaptureWorker()
+    /// <summary>后台 STA 线程：走 CaptureFlow 决策流程，失败静默放弃本次。</summary>
+    private void CaptureWorker(uint seqTrigger)
     {
         try
         {
             DebugLog.Write("worker: 启动");
-            PumpSleep(120); // 等应用把选区落实（带消息泵，剪贴板 OLE 不会挂死）
-
-            var backup = Safe(() => Clipboard.GetDataObject());
-            DebugLog.Write($"worker: 已备份剪贴板(空={backup == null})");
-
-            SendCtrlC();
-            DebugLog.Write("worker: 已发送 Ctrl+C");
-
-            PumpSleep(180);
-            var text = Safe(() => Clipboard.ContainsText() ? Clipboard.GetText() : null);
-            if (string.IsNullOrEmpty(text))
-            {
-                PumpSleep(250);
-                text = Safe(() => Clipboard.ContainsText() ? Clipboard.GetText() : null);
-            }
-            DebugLog.Write($"worker: 读到文本(空={string.IsNullOrEmpty(text)})");
-
-            if (backup != null)
-                SafeRun(() => Clipboard.SetDataObject(backup, true));
-            DebugLog.Write("worker: 已还原剪贴板");
-
-            if (!string.IsNullOrEmpty(text) && !_disposed)
-                TextCaptured?.Invoke(text);
+            CaptureFlow.Run(
+                new RealClipboardPort(),
+                seqTrigger,
+                PumpSleep,
+                msg => DebugLog.Write($"worker: {msg}"),
+                text =>
+                {
+                    if (!_disposed) TextCaptured?.Invoke(text);
+                });
         }
         catch (Exception ex)
         {
@@ -158,38 +145,6 @@ internal sealed class SelectionCapture : IDisposable
         {
             Application.DoEvents();
             Thread.Sleep(15);
-        }
-    }
-
-    private static void SendCtrlC()
-    {
-        keybd_event(VkControl, 0, 0, UIntPtr.Zero);
-        keybd_event((byte)'C', 0, 0, UIntPtr.Zero);
-        keybd_event((byte)'C', 0, KeyeventfKeyup, UIntPtr.Zero);
-        keybd_event(VkControl, 0, KeyeventfKeyup, UIntPtr.Zero);
-    }
-
-    private static T? Safe<T>(Func<T?> action) where T : class
-    {
-        try
-        {
-            return action();
-        }
-        catch
-        {
-            return null; // 剪贴板被占用等 → 放弃
-        }
-    }
-
-    private static void SafeRun(Action action)
-    {
-        try
-        {
-            action();
-        }
-        catch
-        {
-            // 还原失败不致命
         }
     }
 

@@ -74,4 +74,14 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     internal static extern uint GetDoubleClickTime();
+
+    /// <summary>物理键盘状态：高位为1表示键正被按住（含硬件与系统注入的键）。</summary>
+    [DllImport("user32.dll")]
+    internal static extern short GetAsyncKeyState(int vKey);
+
+    /// <summary>剪贴板序列号：每次写入递增，用于判断「谁动了剪贴板」。</summary>
+    [DllImport("user32.dll")]
+    internal static extern uint GetClipboardSequenceNumber();
+
+    internal static bool IsKeyDown(byte vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
