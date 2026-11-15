@@ -74,7 +74,7 @@ internal sealed class TrayAppContext : ApplicationContext
             {
                 if (_fallbackNoticed) return;
                 _fallbackNoticed = true;
-                _tray.ShowBalloonTip(4000, "划词朗读", message, ToolTipIcon.Warning);
+                _tray!.ShowBalloonTip(4000, "划词朗读", message, ToolTipIcon.Warning);
             });
         };
 
