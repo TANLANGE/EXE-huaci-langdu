@@ -86,7 +86,8 @@ internal static class CaptureFlow
             return;
         }
 
-        // 还原守卫：只有「我们复制之后没再被任何人写过」才还原；用户的内容永远优先
+        // 还原守卫：等 50ms 让异步剪贴板写入落地，再做最终检查
+        settle(50);
         if (backup != null && port.SequenceNumber == seqAfterSend)
         {
             port.Restore(backup);
