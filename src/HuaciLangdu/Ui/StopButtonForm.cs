@@ -18,6 +18,22 @@ internal sealed class StopButtonForm : Form
     public event Action? StopRequested;
     public event Action<Point>? PositionCommitted;
 
+    /// <summary>左键按下在圆点上。全局钩子要靠这个把整段手势排除出划词，即使松开时窗口已经隐藏。</summary>
+    public event Action? GestureClaimed;
+
+    /// <summary>屏幕坐标是否落在圆点里。钩子在窗口过程之前调用，用来在按下时记下归属。</summary>
+    public bool ContainsScreenPoint(int screenX, int screenY)
+    {
+        if (!IsHandleCreated || !Visible) return false;
+        var rect = RectangleToScreen(ClientRectangle);
+        if (!rect.Contains(screenX, screenY)) return false;
+        var local = PointToClient(new Point(screenX, screenY));
+        var dx = local.X - ClientSize.Width / 2.0;
+        var dy = local.Y - ClientSize.Height / 2.0;
+        var radius = ClientSize.Width / 2.0;
+        return dx * dx + dy * dy <= radius * radius + 1;
+    }
+
     public StopButtonForm()
     {
         AutoScaleMode = AutoScaleMode.None;
@@ -145,6 +161,7 @@ internal sealed class StopButtonForm : Form
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
+        GestureClaimed?.Invoke();
         _dragOrigin = Location;
         _tracker.OnDown(Cursor.Position);
         Capture = true;

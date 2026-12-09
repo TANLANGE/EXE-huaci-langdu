@@ -20,7 +20,7 @@ internal sealed class TrayAppContext : ApplicationContext
         "· 网址和邮箱会念成「链接」两个字；逗号句号保留当停顿，其他符号全部过滤。\n" +
         "· 语速可在 0.1 ~ 3.0 倍之间调节；音色在设置窗「音色库」分页里挑选，每个都能试听，\n" +
         "  默认收藏了晓晓和云希，听中意的点「添加到我的音色」。\n" +
-        "· 同一段文字完整读完后不会重复读；Esc 打断过的，重新划词会再读。\n" +
+        "· 同一段文字完整读完后不会重复读。点圆点或按 Esc 停掉后，不会因为这一下又自动重读；之后重新划词才会再读。\n" +
         "· 断网时自动切换成系统声音顶上。\n" +
         "· 双击托盘图标打开设置窗；右键托盘图标可快速切换选项。\n" +
         "· 退出程序：托盘图标右键 → 退出。";
@@ -42,7 +42,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private SettingsForm? _settingsForm;
     private readonly StopButtonForm _stopButton = new();
-    private string? _lastSpoken;
+    private readonly ReadOnceGate _readOnce = new();
     private bool _fallbackNoticed;
     private bool _isSpeaking;
 
@@ -58,7 +58,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _stopButton.StopRequested += () =>
         {
             _stopButton.Dismiss();
-            _router.Stop();
+            StopFromUser();
         };
         _stopButton.PositionCommitted += SaveStopButtonPosition;
 
@@ -73,11 +73,8 @@ internal sealed class TrayAppContext : ApplicationContext
         _router.SpeechFinished += (text, completed) =>
         {
             DebugLog.Write($"朗读收尾: 完整读完={completed}");
-            // 只读一次：完整读过的段落不再重复；Esc 打断的允许重选后再读
-            if (!completed && string.Equals(text, _lastSpoken, StringComparison.Ordinal))
-            {
-                _lastSpoken = null;
-            }
+            // 打断不清除已读文本。重读只放行「停止之后」的新划词，不放行停止本身带出来的结果。
+            _readOnce.SpeechFinished(text, completed);
         };
         _router.FallbackNotified += message =>
         {
@@ -106,12 +103,15 @@ internal sealed class TrayAppContext : ApplicationContext
             Mode = _config.TriggerMode,
             Hotkey = _config.Hotkey,
         };
+        _capture.AllocateCaptureId = () => _readOnce.BeginGesture();
+        _capture.SetStopButtonHitTest((x, y) => _stopButton.ContainsScreenPoint(x, y));
+        _stopButton.GestureClaimed += () => _capture.ClaimStopButtonGesture();
         _capture.TextCaptured += OnTextCaptured;
         // 快捷键被占用时不回退、不弹窗强迫更换。设置窗根据 HotkeyStatus 把提示标红。
         _capture.Start();
 
         // Esc 停止朗读：只在朗读期间挂键盘监听，平时不打扰（见 SetSpeakingState）
-        _escHook.EscPressed += () => _router.Stop();
+        _escHook.EscPressed += StopFromUser;
 
         // 二次启动 → 唤起设置窗（必须切回界面线程：WinForms 不允许在后台线程建窗）
         _singleInstance.StartListening(() => BeginInvokeOnUi(() =>
@@ -124,7 +124,14 @@ internal sealed class TrayAppContext : ApplicationContext
         _config.AutoStart = _autostartItem.Checked;
     }
 
-    private void OnTextCaptured(string rawText)
+    private void StopFromUser()
+    {
+        // 先作废已经排上的抓取，再停播放。抓取在后台要等一百多毫秒，停止圆点那时已经没了。
+        _readOnce.UserStop();
+        _router.Stop();
+    }
+
+    private void OnTextCaptured(string rawText, int captureId)
     {
         DebugLog.Write($"捕获原文: {rawText.Replace('\n', ' ').Replace('\r', ' ')[..Math.Min(80, rawText.Length)]}");
         var cleaned = TextCleaner.Clean(rawText);
@@ -133,12 +140,12 @@ internal sealed class TrayAppContext : ApplicationContext
             DebugLog.Write("过滤后为空，跳过");
             return;
         }
-        if (string.Equals(cleaned, _lastSpoken, StringComparison.Ordinal))
+        if (!_readOnce.ShouldSpeak(cleaned, captureId))
         {
-            DebugLog.Write("与上次相同，跳过");
+            DebugLog.Write("与上次相同，或是停止后的迟到结果，跳过");
             return;
         }
-        _lastSpoken = cleaned;
+        _readOnce.MarkSpoken(cleaned);
         DebugLog.Write($"开始朗读: {cleaned}");
         _ = _router.SpeakAsync(cleaned); // 新文本自动打断旧朗读
     }
@@ -160,8 +167,6 @@ internal sealed class TrayAppContext : ApplicationContext
             _stopButton.Dismiss();
         }
         _tray.Icon = speaking ? _iconSpeaking : _iconIdle;
-        // 注意：_lastSpoken 不在这里清除——完整读完的段落保持去重（只读一次），
-        // 被 Esc 打断的由 SpeechFinished 处理。
     }
 
     private void BeginInvokeOnUi(Action action)

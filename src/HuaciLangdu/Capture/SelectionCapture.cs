@@ -23,8 +23,11 @@ internal sealed class SelectionCapture : IDisposable
     public string Hotkey { get; set; } = "Ctrl+Shift+Space";
     public bool Paused { get; set; }
 
-    /// <summary>捕获到新选区文本（订阅方自行处理线程切换）。</summary>
-    public event Action<string>? TextCaptured;
+    /// <summary>捕获到新选区文本（文本, 抓取代号）。代号在安排抓取时分配，用来丢掉停止之后才回来的结果。</summary>
+    public event Action<string, int>? TextCaptured;
+
+    /// <summary>安排一次抓取时分配代号。不设置则代号为 0。</summary>
+    public Func<int>? AllocateCaptureId { get; set; }
 
     /// <summary>热键注册失败（被占用），设置窗把提示标红。不表示要回退快捷键。</summary>
     public event Action? HotkeyConflict;
@@ -66,6 +69,10 @@ internal sealed class SelectionCapture : IDisposable
         }
     }
 
+    public void SetStopButtonHitTest(Func<int, int, bool>? hitTest) => _mouseHook.HitTestStopButton = hitTest;
+
+    public void ClaimStopButtonGesture() => _mouseHook.ClaimStopButtonGesture();
+
     public void SetHotkey(string hotkeyText)
     {
         Hotkey = hotkeyText;
@@ -98,7 +105,8 @@ internal sealed class SelectionCapture : IDisposable
     {
         if (Paused) return;
         if (string.IsNullOrEmpty(text)) return;
-        TextCaptured?.Invoke(text);
+        var captureId = AllocateCaptureId?.Invoke() ?? 0;
+        TextCaptured?.Invoke(text, captureId);
     }
 
     /// <summary>节流后把抓取工作丢给后台 STA 线程（界面线程立刻返回，不拖累鼠标）。</summary>
@@ -113,10 +121,11 @@ internal sealed class SelectionCapture : IDisposable
             return;
         }
         Interlocked.Exchange(ref _lastCaptureMs, now);
+        var captureId = AllocateCaptureId?.Invoke() ?? 0;
         var seqTrigger = GetClipboardSequenceNumber(); // 触发瞬间的剪贴板指纹
-        DebugLog.Write($"安排后台抓取 seq={seqTrigger}");
+        DebugLog.Write($"安排后台抓取 seq={seqTrigger} id={captureId}");
 
-        var thread = new Thread(() => CaptureWorker(seqTrigger))
+        var thread = new Thread(() => CaptureWorker(seqTrigger, captureId))
         {
             IsBackground = true,
             Name = "HuaciLangdu.Capture",
@@ -126,7 +135,7 @@ internal sealed class SelectionCapture : IDisposable
     }
 
     /// <summary>后台 STA 线程：走 CaptureFlow 决策流程，失败静默放弃本次。</summary>
-    private void CaptureWorker(uint seqTrigger)
+    private void CaptureWorker(uint seqTrigger, int captureId)
     {
         try
         {
@@ -138,7 +147,7 @@ internal sealed class SelectionCapture : IDisposable
                 msg => DebugLog.Write($"worker: {msg}"),
                 text =>
                 {
-                    if (!_disposed) TextCaptured?.Invoke(text);
+                    if (!_disposed) TextCaptured?.Invoke(text, captureId);
                 });
         }
         catch (Exception ex)

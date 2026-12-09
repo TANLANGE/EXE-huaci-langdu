@@ -10,16 +10,21 @@ namespace HuaciLangdu.Capture;
 /// </summary>
 internal sealed class MouseHook : IDisposable
 {
-    private const int DragThresholdPx = 4;
-
+    private readonly MouseGestureTracker _tracker = new();
     private LowLevelProc _proc = null!;
     private IntPtr _hook = IntPtr.Zero;
-    private Point _downPos;
-    private Point _lastClickPos;
+    private ScreenPoint _downPos;
+    private ScreenPoint _lastClickPos;
     private long _lastClickMs = long.MinValue;
 
     /// <summary>划词结束（拖拽松手或双击选词）时触发；在钩子线程（UI 线程）触发，回调必须极快。</summary>
     public event Action? SelectionFinished;
+
+    /// <summary>屏幕坐标是否落在停止圆点上。按下时调用；圆点消失后不再依赖它。</summary>
+    public Func<int, int, bool>? HitTestStopButton { get; set; }
+
+    /// <summary>圆点窗口收到按下时补记，防止钩子坐标没命中但仍是点在圆点上。</summary>
+    public void ClaimStopButtonGesture() => _tracker.ClaimStopButton();
 
     public void Install()
     {
@@ -52,21 +57,34 @@ internal sealed class MouseHook : IDisposable
 
                 if (msg == WmLButtonDown)
                 {
-                    _downPos = new Point(info.PtX, info.PtY);
+                    var onStop = false;
+                    try
+                    {
+                        onStop = HitTestStopButton?.Invoke(info.PtX, info.PtY) == true;
+                    }
+                    catch
+                    {
+                        onStop = false; // 钩子不能因为命中测试失败拖垮系统鼠标
+                    }
+                    _tracker.PointerDown(onStop);
+                    _downPos = new ScreenPoint(info.PtX, info.PtY);
                 }
                 else
                 {
-                    var up = new Point(info.PtX, info.PtY);
-                    var dragged = Math.Abs(up.X - _downPos.X) > DragThresholdPx
-                                  || Math.Abs(up.Y - _downPos.Y) > DragThresholdPx;
+                    var up = new ScreenPoint(info.PtX, info.PtY);
                     var nowMs = Environment.TickCount64;
-                    var isDouble = nowMs - _lastClickMs <= GetDoubleClickTime()
-                                   && Math.Abs(up.X - _lastClickPos.X) <= DragThresholdPx
-                                   && Math.Abs(up.Y - _lastClickPos.Y) <= DragThresholdPx;
-                    _lastClickMs = nowMs;
-                    _lastClickPos = up;
-                    if (dragged || isDouble)
+                    var result = _tracker.PointerUp(
+                        _downPos, up, ref _lastClickPos, ref _lastClickMs, nowMs, (int)GetDoubleClickTime());
+                    if (result == GestureResult.IgnoreStopButton)
                     {
+                        // 松开时圆点可能已经藏起来，不能再拿坐标判断。锚点不动，避免下一击被当成双击。
+                        _downPos = up;
+                        DebugLog.Write($"钩子忽略停止圆点 ({up.X},{up.Y})");
+                    }
+                    else if (result == GestureResult.Selection)
+                    {
+                        var dragged = Math.Abs(up.X - _downPos.X) > MouseGestureTracker.DragThresholdPx
+                                      || Math.Abs(up.Y - _downPos.Y) > MouseGestureTracker.DragThresholdPx;
                         DebugLog.Write($"钩子信号: {(dragged ? "拖拽" : "双击")} ({downStr()} → {up.X},{up.Y})");
                         SelectionFinished?.Invoke();
                     }
@@ -87,5 +105,3 @@ internal sealed class MouseHook : IDisposable
 
     private string downStr() => $"{_downPos.X},{_downPos.Y}";
 }
-
-internal readonly record struct Point(int X, int Y);
