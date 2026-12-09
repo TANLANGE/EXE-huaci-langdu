@@ -11,6 +11,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0F19A1C7
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HuaciLangdu.Tests", "tests\HuaciLangdu.Tests\HuaciLangdu.Tests.csproj", "{49598270-BAB5-4354-80A0-C8CB96E46E93}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HuaciLangdu.LogicTests", "tests\HuaciLangdu.LogicTests\HuaciLangdu.LogicTests.csproj", "{F4EFA84A-A63A-4CE9-A2C9-99603F0FF211}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,9 +30,14 @@ Global
 		{49598270-BAB5-4354-80A0-C8CB96E46E93}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{49598270-BAB5-4354-80A0-C8CB96E46E93}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{49598270-BAB5-4354-80A0-C8CB96E46E93}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F4EFA84A-A63A-4CE9-A2C9-99603F0FF211}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F4EFA84A-A63A-4CE9-A2C9-99603F0FF211}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F4EFA84A-A63A-4CE9-A2C9-99603F0FF211}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F4EFA84A-A63A-4CE9-A2C9-99603F0FF211}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{5938059C-0C92-43C4-A434-25CC76FF2E3B} = {90F75DBC-1FAE-484C-B69B-8DBED83BEE2D}
 		{49598270-BAB5-4354-80A0-C8CB96E46E93} = {0F19A1C7-595A-49C4-8D38-4422C9F707C4}
+		{F4EFA84A-A63A-4CE9-A2C9-99603F0FF211} = {0F19A1C7-595A-49C4-8D38-4422C9F707C4}
 	EndGlobalSection
 EndGlobal

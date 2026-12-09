@@ -35,4 +35,12 @@ public class HotkeyParseTests
         Assert.True(HotkeyManager.TryParse("Ctrl+Space", out _, out var vk));
         Assert.Equal(VkSpace, vk);
     }
+
+    [Fact]
+    public void 设置窗数字键D1_解析为数字1()
+    {
+        Assert.True(HotkeyManager.TryParse("Ctrl+D1", out var mods, out var vk));
+        Assert.Equal(ModControl, mods);
+        Assert.Equal((uint)'1', vk);
+    }
 }

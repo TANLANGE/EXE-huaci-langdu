@@ -1,5 +1,6 @@
 using HuaciLangdu.Capture;
 using HuaciLangdu.Config;
+using Point = System.Drawing.Point;
 using HuaciLangdu.SystemHooks;
 using HuaciLangdu.Text;
 using HuaciLangdu.Tts;
@@ -12,7 +13,10 @@ internal sealed class TrayAppContext : ApplicationContext
     internal const string HelpText =
         "【划词朗读 使用说明】\n\n" +
         "· 划词朗读：在任何软件里选中一段文字，停顿半秒自动念出来（当前触发方式：划完自动读）。\n" +
-        "· 停止朗读：按一下 Esc；划一段新的词会自动换读新的。\n" +
+        "· 停止朗读：按一下 Esc，或点击主屏幕上的红色圆点（只在朗读时出现，并且始终在最前面）。\n" +
+        "  圆点可以拖动改位置，设置里也能改坐标；改完会记住，下次朗读还在同一个位置。拖动不会误停。\n" +
+        "· 划一段新的词会自动换读新的。\n" +
+        "· 快捷键若被其他软件占用，设置里用红字提示，修改仍会保存，不会强迫换一个。\n" +
         "· 网址和邮箱会念成「链接」两个字；逗号句号保留当停顿，其他符号全部过滤。\n" +
         "· 语速可在 0.1 ~ 3.0 倍之间调节；音色在设置窗「音色库」分页里挑选，每个都能试听，\n" +
         "  默认收藏了晓晓和云希，听中意的点「添加到我的音色」。\n" +
@@ -37,6 +41,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _autostartItem = new("开机自启") { CheckOnClick = true };
 
     private SettingsForm? _settingsForm;
+    private readonly StopButtonForm _stopButton = new();
     private string? _lastSpoken;
     private bool _fallbackNoticed;
     private bool _isSpeaking;
@@ -49,6 +54,13 @@ internal sealed class TrayAppContext : ApplicationContext
         _singleInstance = singleInstance;
         _config = AppConfig.Load();
         _uiAnchor.CreateControl(); // 建句柄，锚定 UI 线程（必须最先做）
+
+        _stopButton.StopRequested += () =>
+        {
+            _stopButton.Dismiss();
+            _router.Stop();
+        };
+        _stopButton.PositionCommitted += SaveStopButtonPosition;
 
         // 朗读引擎
         _router.Voice = _config.Voice;
@@ -95,12 +107,7 @@ internal sealed class TrayAppContext : ApplicationContext
             Hotkey = _config.Hotkey,
         };
         _capture.TextCaptured += OnTextCaptured;
-        _capture.HotkeyConflict += () => BeginInvokeOnUi(() =>
-        {
-            _tray.ShowBalloonTip(4000, "划词朗读",
-                $"快捷键 {_config.Hotkey} 被其他软件占用，请在设置里换一个。", ToolTipIcon.Warning);
-            OpenSettings();
-        });
+        // 快捷键被占用时不回退、不弹窗强迫更换。设置窗根据 HotkeyStatus 把提示标红。
         _capture.Start();
 
         // Esc 停止朗读：只在朗读期间挂键盘监听，平时不打扰（见 SetSpeakingState）
@@ -139,8 +146,19 @@ internal sealed class TrayAppContext : ApplicationContext
     private void SetSpeakingState(bool speaking)
     {
         _isSpeaking = speaking;
-        // 只在朗读期间挂 Esc 键盘钩子，其余时间系统键盘零负担
-        if (speaking) _escHook.Install(); else _escHook.Uninstall();
+        // 只在朗读期间挂 Esc 键盘钩子和停止圆点，其余时间不占屏幕、不打扰键盘
+        if (speaking)
+        {
+            _escHook.Install();
+            var spot = StopButtonPlacement.Resolve(
+                _config.StopButtonX, _config.StopButtonY, StopButtonScreen.PrimaryWorkArea());
+            _stopButton.Present(spot);
+        }
+        else
+        {
+            _escHook.Uninstall();
+            _stopButton.Dismiss();
+        }
         _tray.Icon = speaking ? _iconSpeaking : _iconIdle;
         // 注意：_lastSpoken 不在这里清除——完整读完的段落保持去重（只读一次），
         // 被 Esc 打断的由 SpeechFinished 处理。
@@ -331,10 +349,21 @@ internal sealed class TrayAppContext : ApplicationContext
             : new List<EdgeVoice>(EdgeTtsClient.FallbackVoices);
     }
 
+    private void SaveStopButtonPosition(Point p)
+    {
+        _config.StopButtonX = p.X;
+        _config.StopButtonY = p.Y;
+        _config.Save();
+        DebugLog.Write($"停止按钮位置已保存 ({p.X}, {p.Y})");
+        if (_settingsForm is { IsDisposed: false })
+            _settingsForm.SetStopButtonPosition(p);
+    }
+
     private void OpenSettings()
     {
-        _settingsForm ??= new SettingsForm(_config, _router, _capture, GetVoicesAsync);
-        if (_settingsForm.IsDisposed) _settingsForm = new SettingsForm(_config, _router, _capture, GetVoicesAsync);
+        _settingsForm ??= new SettingsForm(_config, _router, _capture, GetVoicesAsync, _stopButton.MoveTo);
+        if (_settingsForm.IsDisposed)
+            _settingsForm = new SettingsForm(_config, _router, _capture, GetVoicesAsync, _stopButton.MoveTo);
         _settingsForm.Show();
         _settingsForm.BringToFront();
         _settingsForm.WindowState = FormWindowState.Normal;
@@ -351,6 +380,7 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         _capture.Dispose();
         _escHook.Dispose();
+        _stopButton.Dispose();
         _router.Dispose();
         _tray.Dispose();
         _iconIdle.Dispose();

@@ -24,6 +24,14 @@ internal sealed class AppConfig
     public double Rate { get; set; } = 1.0;
     public bool AutoStart { get; set; }
 
+    /// <summary>停止圆点左上角，主显示器屏幕坐标。两者都为空时用右下角默认位置。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? StopButtonX { get; set; }
+
+    /// <summary>停止圆点左上角 Y。与 <see cref="StopButtonX"/> 成对使用。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? StopButtonY { get; set; }
+
     /// <summary>「我的音色」收藏：默认只有晓晓和云希，其余在设置的音色库分页里添加。</summary>
     public List<string>? MyVoices { get; set; }
 
@@ -42,8 +50,12 @@ internal sealed class AppConfig
         Converters = { new JsonStringEnumConverter() },
     };
 
+    /// <summary>测试时改配置目录。正式运行保持为空。</summary>
+    internal static Func<string>? ConfigDirectoryOverride { get; set; }
+
     public static string ConfigDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HuaciLangdu");
+        ConfigDirectoryOverride?.Invoke()
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HuaciLangdu");
 
     public static string ConfigPath => Path.Combine(ConfigDir, "config.json");
 

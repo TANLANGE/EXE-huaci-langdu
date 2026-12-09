@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- 在 Linux 上交叉编译 net8.0-windows（WinForms）需要打开；Windows 上无影响。 -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+</Project>

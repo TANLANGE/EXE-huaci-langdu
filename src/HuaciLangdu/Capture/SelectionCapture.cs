@@ -26,8 +26,11 @@ internal sealed class SelectionCapture : IDisposable
     /// <summary>捕获到新选区文本（订阅方自行处理线程切换）。</summary>
     public event Action<string>? TextCaptured;
 
-    /// <summary>热键注册失败（被占用），UI 提示用。</summary>
+    /// <summary>热键注册失败（被占用），设置窗把提示标红。不表示要回退快捷键。</summary>
     public event Action? HotkeyConflict;
+
+    /// <summary>最近一次注册结果。设置窗据此决定提示是否标红。</summary>
+    public HotkeyBindStatus HotkeyStatus { get; private set; } = HotkeyBindStatus.NotAttempted;
 
     public void Start()
     {
@@ -47,17 +50,18 @@ internal sealed class SelectionCapture : IDisposable
         {
             case TriggerMode.Auto:
                 _mouseHook.Install();
+                HotkeyStatus = HotkeyBindStatus.NotAttempted;
                 break;
             case TriggerMode.Hotkey:
                 _mouseHook.Uninstall();
-                if (!_hotkey.Register(Hotkey))
-                    HotkeyConflict?.Invoke();
+                BindCurrentHotkey();
                 break;
             case TriggerMode.Copy:
                 _mouseHook.Uninstall();
                 _clipboardWatcher = new ClipboardWatcher();
                 _clipboardWatcher.ClipboardChanged += OnRealClipboardChange;
                 _clipboardWatcher.Start();
+                HotkeyStatus = HotkeyBindStatus.NotAttempted;
                 break;
         }
     }
@@ -66,10 +70,16 @@ internal sealed class SelectionCapture : IDisposable
     {
         Hotkey = hotkeyText;
         if (Mode == TriggerMode.Hotkey)
-        {
-            if (!_hotkey.Register(hotkeyText))
-                HotkeyConflict?.Invoke();
-        }
+            BindCurrentHotkey();
+        else
+            HotkeyStatus = HotkeyBindStatus.NotAttempted;
+    }
+
+    private void BindCurrentHotkey()
+    {
+        HotkeyStatus = _hotkey.Register(Hotkey);
+        if (HotkeyStatus == HotkeyBindStatus.Conflict)
+            HotkeyConflict?.Invoke();
     }
 
     private void OnSelectionFinished()

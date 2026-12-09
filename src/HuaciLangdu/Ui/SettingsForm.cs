@@ -1,5 +1,6 @@
 using HuaciLangdu.Capture;
 using HuaciLangdu.Config;
+using Point = System.Drawing.Point;
 using HuaciLangdu.SystemHooks;
 using HuaciLangdu.Tts;
 
@@ -20,7 +21,11 @@ internal sealed class SettingsForm : Form
     private readonly RadioButton _radioHotkey = new() { Text = "按快捷键读（默认 Ctrl+Shift+空格，可改）", AutoSize = true };
     private readonly RadioButton _radioCopy = new() { Text = "复制（Ctrl+C）即读", AutoSize = true };
     private readonly TextBox _hotkeyBox = new() { Width = 160, ReadOnly = true, BackColor = SystemColors.Window };
-    private readonly Label _hotkeyHint = new() { AutoSize = true, ForeColor = Color.Gray, Text = "点一下框，然后按新组合键" };
+    private readonly Label _hotkeyHint = new() { AutoSize = true, ForeColor = Color.Gray, Text = HotkeyInput.PromptHint };
+    private readonly NumericUpDown _stopX = new() { Minimum = -32000, Maximum = 32000, Width = 72, Increment = 1 };
+    private readonly NumericUpDown _stopY = new() { Minimum = -32000, Maximum = 32000, Width = 72, Increment = 1 };
+    private readonly Button _resetStopBtn = new() { Text = "默认位置", AutoSize = true };
+    private readonly Label _stopPosHint = new() { AutoSize = true, ForeColor = Color.Gray, Text = "朗读时显示在主屏；拖动圆点或改坐标都会记住。" };
     private readonly TrackBar _rateSlider = new() { Minimum = 1, Maximum = 30, TickFrequency = 1, Width = 230, AutoSize = true };
     private readonly NumericUpDown _rateNum = new() { Minimum = 0.1M, Maximum = 3.0M, Increment = 0.1M, DecimalPlaces = 1, Width = 70 };
     private readonly CheckBox _autostart = new() { Text = "开机自动启动", AutoSize = true };
@@ -46,17 +51,21 @@ internal sealed class SettingsForm : Form
 
     private readonly Button _helpBtn = new() { Text = "使用说明", AutoSize = true };
     private readonly Button _closeBtn = new() { Text = "关闭", AutoSize = true };
+    private readonly Action<Point>? _onStopPositionChanged;
 
     private List<EdgeVoice> _allVoices = new(EdgeTtsClient.FallbackVoices);
     private bool _syncing;
 
     public SettingsForm(AppConfig config, SpeakerRouter router, SelectionCapture capture,
-        Func<Task<List<EdgeVoice>>>? voicesProvider = null)
+        Func<Task<List<EdgeVoice>>>? voicesProvider = null,
+        Action<Point>? onStopPositionChanged = null)
     {
         _config = config;
         _router = router;
         _capture = capture;
         _voicesProvider = voicesProvider;
+        _onStopPositionChanged = onStopPositionChanged;
+        _capture.HotkeyConflict += OnHotkeyConflict;
 
         Text = "划词朗读 · 设置";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -110,7 +119,8 @@ internal sealed class SettingsForm : Form
         var triggerGroup = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Dock = DockStyle.Fill };
         triggerGroup.Controls.AddRange(new Control[] { _radioAuto, _radioHotkey, _radioCopy });
         AddRow("触发方式", triggerGroup, 78);
-        AddRow("快捷键", Flow(_hotkeyBox, _hotkeyHint));
+        AddRow("快捷键", Flow(_hotkeyBox, _hotkeyHint), 40);
+        AddRow("停止按钮", BuildStopPositionEditor(), 58);
         AddRow("语速", Flow(_rateSlider, new Label { Text = "倍", AutoSize = true, Padding = new Padding(4, 6, 0, 0) }, _rateNum));
         AddRow("启动", _autostart);
         page.Controls.Add(panel);
@@ -175,6 +185,22 @@ internal sealed class SettingsForm : Form
         return page;
     }
 
+    private Control BuildStopPositionEditor()
+    {
+        var wrap = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+        wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var line = Flow(
+            new Label { Text = "X", AutoSize = true, Padding = new Padding(0, 6, 2, 0) },
+            _stopX,
+            new Label { Text = "Y", AutoSize = true, Padding = new Padding(8, 6, 2, 0) },
+            _stopY,
+            _resetStopBtn);
+        wrap.Controls.Add(line, 0, 0);
+        wrap.Controls.Add(_stopPosHint, 0, 1);
+        return wrap;
+    }
+
     private static Control Flow(params Control[] controls)
     {
         var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(0, 3, 0, 0) };
@@ -191,24 +217,13 @@ internal sealed class SettingsForm : Form
         _hotkeyBox.KeyDown += (_, e) =>
         {
             if (e.KeyCode is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.LWin or Keys.RWin) return;
-            var mods = new List<string>();
-            if (e.Control) mods.Add("Ctrl");
-            if (e.Shift) mods.Add("Shift");
-            if (e.Alt) mods.Add("Alt");
-            if (mods.Count == 0)
-            {
-                _hotkeyHint.Text = "至少要带 Ctrl / Shift / Alt 之一";
-                _hotkeyHint.ForeColor = Color.OrangeRed;
-                e.SuppressKeyPress = true;
-                return;
-            }
-            var text = string.Join("+", mods) + "+" + e.KeyCode;
-            _config.Hotkey = text;
-            _config.Save();
-            _capture.SetHotkey(text);
-            _hotkeyBox.Text = text;
             e.SuppressKeyPress = true;
+            TryCommitHotkey(e.Control, e.Shift, e.Alt, e.KeyCode);
         };
+
+        _stopX.ValueChanged += (_, _) => CommitStopPositionFromInputs();
+        _stopY.ValueChanged += (_, _) => CommitStopPositionFromInputs();
+        _resetStopBtn.Click += (_, _) => ResetStopPosition();
 
         _rateSlider.ValueChanged += (_, _) =>
         {
@@ -314,6 +329,85 @@ internal sealed class SettingsForm : Form
         _config.Save();
         _capture.Mode = mode;
         _capture.ApplyMode();
+        ShowHotkeyBindFeedback(_capture.HotkeyStatus);
+    }
+
+    /// <summary>
+    /// 录入快捷键。缺少修饰键时拒绝（防误触）。
+    /// 其余先写入配置再注册：被占用或无法注册只把提示标红，不回退、不拦下。
+    /// </summary>
+    internal bool TryCommitHotkey(bool control, bool shift, bool alt, Keys keyCode)
+    {
+        if (!HotkeyInput.TryFromKey(control, shift, alt, keyCode.ToString(), out var text, out var reject))
+        {
+            if (reject.Length > 0)
+            {
+                _hotkeyHint.Text = reject;
+                _hotkeyHint.ForeColor = Color.OrangeRed;
+            }
+            return false;
+        }
+
+        _hotkeyBox.Text = text;
+        _config.Hotkey = text;
+        _config.Save();
+        _capture.SetHotkey(text);
+        ShowHotkeyBindFeedback(_capture.HotkeyStatus, savedButNotActive: _capture.Mode != TriggerMode.Hotkey);
+        return true;
+    }
+
+    internal void ShowHotkeyBindFeedback(HotkeyBindStatus status, bool savedButNotActive = false)
+    {
+        if (IsDisposed) return;
+        var (hint, red) = HotkeyInput.Describe(status, savedButNotActive);
+        _hotkeyHint.Text = hint;
+        _hotkeyHint.ForeColor = red ? Color.Red : Color.Gray;
+    }
+
+    private void OnHotkeyConflict()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+            BeginInvoke(() => ShowHotkeyBindFeedback(HotkeyBindStatus.Conflict));
+        else
+            ShowHotkeyBindFeedback(HotkeyBindStatus.Conflict);
+    }
+
+    internal void SetStopButtonPosition(Point p)
+    {
+        if (IsDisposed) return;
+        void Work()
+        {
+            _syncing = true;
+            _stopX.Value = Math.Clamp((decimal)p.X, _stopX.Minimum, _stopX.Maximum);
+            _stopY.Value = Math.Clamp((decimal)p.Y, _stopY.Minimum, _stopY.Maximum);
+            _syncing = false;
+        }
+        if (InvokeRequired) BeginInvoke(Work); else Work();
+    }
+
+    private void CommitStopPositionFromInputs()
+    {
+        if (_syncing) return;
+        var clamped = StopButtonPlacement.Clamp(
+            new Point((int)_stopX.Value, (int)_stopY.Value),
+            StopButtonScreen.PrimaryWorkArea());
+        if (clamped.X != (int)_stopX.Value || clamped.Y != (int)_stopY.Value)
+            SetStopButtonPosition(clamped);
+        _config.StopButtonX = clamped.X;
+        _config.StopButtonY = clamped.Y;
+        _config.Save();
+        _onStopPositionChanged?.Invoke(clamped);
+    }
+
+    private void ResetStopPosition()
+    {
+        _config.StopButtonX = null;
+        _config.StopButtonY = null;
+        _config.Save();
+        var p = StopButtonPlacement.Resolve(null, null, StopButtonScreen.PrimaryWorkArea());
+        SetStopButtonPosition(p);
+        _onStopPositionChanged?.Invoke(p);
     }
 
     private void SaveRate()
@@ -442,10 +536,14 @@ internal sealed class SettingsForm : Form
         _radioHotkey.Checked = _config.TriggerMode == TriggerMode.Hotkey;
         _radioCopy.Checked = _config.TriggerMode == TriggerMode.Copy;
         _hotkeyBox.Text = _config.Hotkey;
+        var stopAt = StopButtonPlacement.Resolve(_config.StopButtonX, _config.StopButtonY, StopButtonScreen.PrimaryWorkArea());
+        _stopX.Value = Math.Clamp((decimal)stopAt.X, _stopX.Minimum, _stopX.Maximum);
+        _stopY.Value = Math.Clamp((decimal)stopAt.Y, _stopY.Minimum, _stopY.Maximum);
         _rateSlider.Value = (int)Math.Round(_config.Rate * 10);
         _rateNum.Value = (decimal)_config.Rate;
         _autostart.Checked = Autostart.IsEnabled();
         _syncing = false;
+        ShowHotkeyBindFeedback(_capture.HotkeyStatus);
         RefreshMyList();
         RefreshCurrentLabel();
         FillLanguageCombo();
@@ -473,13 +571,10 @@ internal sealed class SettingsForm : Form
         if (InvokeRequired) BeginInvoke(Work); else Work();
     }
 
-    protected override void OnLoad(EventArgs e)
+    protected override void Dispose(bool disposing)
     {
-        base.OnLoad(e);
-        if (_capture.Mode == TriggerMode.Hotkey)
-        {
-            _hotkeyHint.Text = "若显示红色说明热键被占用，请按新组合键";
-            _hotkeyHint.ForeColor = Color.OrangeRed;
-        }
+        if (disposing)
+            _capture.HotkeyConflict -= OnHotkeyConflict;
+        base.Dispose(disposing);
     }
 }

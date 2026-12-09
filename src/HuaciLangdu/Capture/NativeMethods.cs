@@ -83,5 +83,14 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     internal static extern uint GetClipboardSequenceNumber();
 
+    internal const uint SwpNosize = 0x0001;
+    internal const uint SwpNomove = 0x0002;
+    internal const uint SwpNoactivate = 0x0010;
+
+    /// <summary>把窗口插到 HWND_TOPMOST，用来维持停止按钮始终在最前。</summary>
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
     internal static bool IsKeyDown(byte vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 }

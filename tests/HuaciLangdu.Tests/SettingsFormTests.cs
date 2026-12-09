@@ -127,6 +127,60 @@ public class SettingsFormTests
     }
 
     [Fact]
+    public void 快捷键冲突_提示标红且不改掉已填的组合键()
+    {
+        OnStaThread(() =>
+        {
+            var cfg = new AppConfig { Hotkey = "Ctrl+Alt+F8" };
+            using var capture = new SelectionCapture();
+            using var form = new SettingsForm(cfg, new SpeakerRouter(), capture);
+            form.CreateControl();
+
+            form.ShowHotkeyBindFeedback(HotkeyBindStatus.Conflict);
+
+            var hint = Walk(form).OfType<Label>().Single(l => l.Text.Contains("占用"));
+            Assert.Equal(Color.Red, hint.ForeColor);
+            Assert.DoesNotContain("换一个", hint.Text);
+            var box = Walk(form).OfType<TextBox>().Single(t => t.ReadOnly);
+            Assert.Equal("Ctrl+Alt+F8", box.Text);
+            Assert.Equal("Ctrl+Alt+F8", cfg.Hotkey);
+        });
+    }
+
+    [Fact]
+    public void 没有修饰键_不写入新快捷键()
+    {
+        OnStaThread(() =>
+        {
+            var cfg = new AppConfig { Hotkey = "Ctrl+Shift+Space" };
+            using var capture = new SelectionCapture();
+            using var form = new SettingsForm(cfg, new SpeakerRouter(), capture);
+            form.CreateControl();
+
+            Assert.False(form.TryCommitHotkey(false, false, false, Keys.A));
+            Assert.Equal("Ctrl+Shift+Space", cfg.Hotkey);
+            var hint = Walk(form).OfType<Label>().Single(l => l.Text.Contains("Ctrl / Shift / Alt"));
+            Assert.Equal(Color.OrangeRed, hint.ForeColor);
+        });
+    }
+
+    [Fact]
+    public void 打开设置_未冲突时快捷键提示不标红()
+    {
+        OnStaThread(() =>
+        {
+            var cfg = new AppConfig { TriggerMode = TriggerMode.Hotkey, Hotkey = "Ctrl+Shift+Space" };
+            using var capture = new SelectionCapture();
+            using var form = new SettingsForm(cfg, new SpeakerRouter(), capture);
+            form.CreateControl();
+
+            var hint = Walk(form).OfType<Label>().Single(l => l.Text == HotkeyInput.PromptHint);
+            Assert.NotEqual(Color.Red, hint.ForeColor);
+            Assert.Contains("停止按钮", Walk(form).OfType<Label>().Select(l => l.Text));
+        });
+    }
+
+    [Fact]
     public void 配置缺省_我的音色为晓晓和云希()
     {
         var cfg = new AppConfig();

@@ -13,6 +13,7 @@ Windows 全局划词朗读工具——选中文字即刻朗读，支持微软免
 | 🔇 **智能过滤** | 网址→「链接」、emoji/装饰符号全删、只留逗号句号停顿 |
 | 🎛️ **语速 0.1~3.0 倍** | 滑条+数字框精确调节，音色库可试听 |
 | 📌 **只读一次** | 同段文字不重复朗读；Esc 打断后重新划词可重读 |
+| 🛑 **停止圆点** | 朗读时主屏出现始终置顶的红色圆点，点击停止；可拖动或在设置里改位置并记住 |
 | ⚡ **三种触发模式** | 划完自动读 / 快捷键读（Ctrl+Shift+Space，可改）/ 复制即读 |
 | 🔧 **断网降级** | 在线音色不可用时自动切换系统声音 |
 | 📌 **开机自启** | 右键托盘菜单一键开关 |
@@ -20,7 +21,7 @@ Windows 全局划词朗读工具——选中文字即刻朗读，支持微软免
 
 ## 📦 安装
 
-1. 到 [Releases](https://github.com/TANLANGE/EXE-huaci-langdu/releases) 下载 `HuaciLangdu-v0.1.0-x64.exe`
+1. 到 [Releases](https://github.com/TANLANGE/EXE-huaci-langdu/releases) 下载 `HuaciLangdu-v0.2.0-x64.exe`
 2. 双击运行（需 .NET 8 Desktop Runtime，Win10/11 自带）
 3. 右下角出现蓝色小喇叭图标即启动成功
 
@@ -31,7 +32,8 @@ Windows 全局划词朗读工具——选中文字即刻朗读，支持微软免
 
 基本用法：
   鼠标拖拽选中一段文字 → 停顿半秒 → 自动朗读
-  按 Esc → 立即停止
+  按 Esc，或点击主屏上的红色圆点 → 立即停止
+  圆点只在朗读时出现，可拖动改位置，下次还在原处
   划新的词 → 自动换读新的
 
 三种触发模式（设置里切换）：
@@ -46,7 +48,8 @@ Windows 全局划词朗读工具——选中文字即刻朗读，支持微软免
 
 ### 基本设置
 - 触发方式切换
-- 快捷键录制（被占用会红字提示）
+- 快捷键录制（被其他软件占用时红字提示，修改仍会保存）
+- 停止圆点位置（X / Y，与拖动圆点写入同一份配置）
 - 语速调节（0.1~3.0 倍）
 - 开机自启开关
 
@@ -99,7 +102,8 @@ EXE-huaci-langdu/
 │   ├── Ui/                    #   托盘 + 设置窗
 │   ├── Config/                #   配置管理
 │   └── SystemHooks/           #   开机自启、单开保护
-├── tests/HuaciLangdu.Tests/   # 单元测试（41 项）
+├── tests/HuaciLangdu.Tests/   # WinForms 单元测试
+├── tests/HuaciLangdu.LogicTests/ # 不依赖界面的逻辑测试（停止按钮位置、快捷键冲突策略）
 ├── tools/IconGen/             # 图标生成工具
 ├── docs/                      # 设计文档、实现计划、截图
 └── dist/                      # 打包输出
@@ -109,14 +113,14 @@ EXE-huaci-langdu/
 
 ```bash
 dotnet test
-# 41 项测试全绿：文本过滤、签名算法、热键解析、设置窗、竞态场景
+# 文本过滤、签名算法、热键解析、设置窗、停止按钮位置、快捷键冲突策略、竞态场景
 ```
 
 ## 📋 已知限制
 
 - 真人音色需联网；断网时降级为系统自带声音（较生硬）
 - 少数特殊窗口（游戏全屏等）可能无法获取选区
-- 快捷键默认 `Ctrl+Shift+Space`，如与其他软件冲突可在设置里改
+- 快捷键默认 `Ctrl+Shift+Space`。若被占用，设置里红字提示，已改的组合键仍会留下
 
 ## 📄 配置文件
 
@@ -129,9 +133,13 @@ dotnet test
   "Voice": "zh-CN-XiaoxiaoNeural",
   "Rate": 1.0,
   "AutoStart": false,
-  "MyVoices": ["zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"]
+  "MyVoices": ["zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"],
+  "StopButtonX": 1800,
+  "StopButtonY": 980
 }
 ```
+
+`StopButtonX` / `StopButtonY` 是停止圆点左上角在主显示器上的坐标（像素）。两个都不写时，圆点出现在主屏工作区右下角。拖动圆点或在设置里改坐标，都会写回这个文件。
 
 调试日志：设置环境变量 `HUACI_DEBUG=1`，日志写入 `%TEMP%\huaci-debug.log`
 
