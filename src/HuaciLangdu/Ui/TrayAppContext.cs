@@ -4,6 +4,7 @@ using Point = System.Drawing.Point;
 using HuaciLangdu.SystemHooks;
 using HuaciLangdu.Text;
 using HuaciLangdu.Tts;
+using HuaciLangdu.Update;
 
 namespace HuaciLangdu.Ui;
 
@@ -23,6 +24,7 @@ internal sealed class TrayAppContext : ApplicationContext
         "· 同一段文字完整读完后不会重复读。点圆点或按 Esc 停掉后，不会因为这一下又自动重读；之后重新划词才会再读。\n" +
         "· 断网时自动切换成系统声音顶上。\n" +
         "· 双击托盘图标打开设置窗；右键托盘图标可快速切换选项。\n" +
+        "· 右键托盘 → 检查更新。启动时也会在后台看一眼：有新版本才提示，已是最新或查询失败都不打扰。\n" +
         "· 退出程序：托盘图标右键 → 退出。";
 
     private static readonly double[] RatePresets = { 0.1, 0.5, 1.0, 1.5, 2.0, 3.0 };
@@ -41,6 +43,8 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _autostartItem = new("开机自启") { CheckOnClick = true };
 
     private SettingsForm? _settingsForm;
+    private UpdateNoticeForm? _updateNotice;
+    private readonly CancellationTokenSource _updateCts = new();
     private readonly StopButtonForm _stopButton = new();
     private readonly ReadOnceGate _readOnce = new();
     private bool _fallbackNoticed;
@@ -122,6 +126,9 @@ internal sealed class TrayAppContext : ApplicationContext
 
         // 开机自启状态以注册表实际状态为准
         _config.AutoStart = _autostartItem.Checked;
+
+        // 后台看一眼最新 Release。失败或已是最新都不提示，也不挡住启动和朗读。
+        _ = CheckForUpdateAsync(interactive: false);
     }
 
     private void StopFromUser()
@@ -251,6 +258,10 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(_autostartItem);
 
         menu.Items.Add(new ToolStripSeparator());
+        var updateItem = new ToolStripMenuItem("检查更新");
+        updateItem.Click += (_, _) => _ = CheckForUpdateAsync(interactive: true);
+        menu.Items.Add(updateItem);
+
         var helpItem = new ToolStripMenuItem("使用说明");
         helpItem.Click += (_, _) => MessageBox.Show(HelpText, "划词朗读 · 使用说明",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -374,6 +385,56 @@ internal sealed class TrayAppContext : ApplicationContext
         _settingsForm.WindowState = FormWindowState.Normal;
     }
 
+    private async Task CheckForUpdateAsync(bool interactive)
+    {
+        try
+        {
+            var offer = await UpdateChecker.CheckAsync(
+                AppVersionInfo.Current,
+                UpdateChecker.DefaultTimeout,
+                cancellationToken: _updateCts.Token).ConfigureAwait(false);
+            if (!offer.ShouldNotify(interactive))
+            {
+                if (offer.Availability == UpdateAvailability.Unavailable)
+                    DebugLog.Write("检查更新：没有结果（网络、超时或返回无法识别），已跳过");
+                return;
+            }
+
+            try
+            {
+                BeginInvokeOnUi(() => ShowUpdateOffer(offer));
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write($"检查更新提示失败: {ex.GetType().Name}");
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"检查更新失败: {ex.GetType().Name}");
+        }
+    }
+
+    private void ShowUpdateOffer(UpdateOffer offer)
+    {
+        if (_uiAnchor.IsDisposed) return;
+        var headline = offer.Headline;
+        if (headline == null) return;
+
+        if (offer.Availability == UpdateAvailability.UpToDate)
+        {
+            _tray.ShowBalloonTip(4000, "划词朗读", headline, ToolTipIcon.Info);
+            return;
+        }
+
+        var balloon = offer.BalloonText() ?? headline;
+        _tray.ShowBalloonTip(8000, "划词朗读", balloon, ToolTipIcon.Info);
+
+        if (_updateNotice == null || _updateNotice.IsDisposed)
+            _updateNotice = new UpdateNoticeForm();
+        _updateNotice.Present(headline, offer.ReleasePageUrl, offer.DownloadUrl);
+    }
+
     private void ExitApplication()
     {
         _tray.Visible = false;
@@ -383,9 +444,12 @@ internal sealed class TrayAppContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        _updateCts.Cancel();
         _capture.Dispose();
         _escHook.Dispose();
         _stopButton.Dispose();
+        if (_updateNotice is { IsDisposed: false })
+            _updateNotice.Dispose();
         _router.Dispose();
         _tray.Dispose();
         _iconIdle.Dispose();

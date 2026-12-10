@@ -18,10 +18,11 @@ Windows 全局划词朗读工具——选中文字即刻朗读，支持微软免
 | 🔧 **断网降级** | 在线音色不可用时自动切换系统声音 |
 | 📌 **开机自启** | 右键托盘菜单一键开关 |
 | 🛡️ **单开保护** | 重复启动不会开多个实例 |
+| 🔄 **检查更新** | 启动后在后台查看本仓库最新 GitHub Release；托盘菜单「检查更新」可手动查看。有新版本时提示发行页和 exe 下载链接，由你决定是否更新，不会自动下载替换 |
 
 ## 📦 安装
 
-1. 到 [Releases](https://github.com/TANLANGE/EXE-huaci-langdu/releases) 下载 `HuaciLangdu-v0.2.1-x64.exe`
+1. 到 [Releases](https://github.com/TANLANGE/EXE-huaci-langdu/releases) 下载最新的 `HuaciLangdu-*-x64.exe`
 2. 双击运行（需 .NET 8 Desktop Runtime，Win10/11 自带）
 3. 右下角出现蓝色小喇叭图标即启动成功
 
@@ -101,9 +102,10 @@ EXE-huaci-langdu/
 │   ├── Tts/                   #   朗读引擎（Edge TTS + SAPI）
 │   ├── Ui/                    #   托盘 + 设置窗
 │   ├── Config/                #   配置管理
+│   ├── Update/                #   版本比较与 GitHub Release 检查
 │   └── SystemHooks/           #   开机自启、单开保护
 ├── tests/HuaciLangdu.Tests/   # WinForms 单元测试
-├── tests/HuaciLangdu.LogicTests/ # 不依赖界面的逻辑测试（停止按钮位置、快捷键冲突策略）
+├── tests/HuaciLangdu.LogicTests/ # 不依赖界面的逻辑测试（停止按钮、快捷键、版本比较）
 ├── tools/IconGen/             # 图标生成工具
 ├── docs/                      # 设计文档、实现计划、截图
 └── dist/                      # 打包输出
@@ -113,7 +115,7 @@ EXE-huaci-langdu/
 
 ```bash
 dotnet test
-# 文本过滤、签名算法、热键解析、设置窗、停止按钮位置、快捷键冲突策略、竞态场景
+# 文本过滤、签名算法、热键解析、设置窗、停止按钮位置、快捷键冲突策略、竞态场景、版本比较与更新检查
 ```
 
 ## 📋 已知限制

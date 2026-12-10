@@ -27,6 +27,8 @@
     <Compile Include="..\..\src\HuaciLangdu\Capture\HotkeyInput.cs" Link="HotkeyInput.cs" />
     <Compile Include="..\..\src\HuaciLangdu\Capture\MouseGestureTracker.cs" Link="MouseGestureTracker.cs" />
     <Compile Include="..\..\src\HuaciLangdu\Capture\ReadOnceGate.cs" Link="ReadOnceGate.cs" />
+    <Compile Include="..\..\src\HuaciLangdu\Update\AppVersion.cs" Link="AppVersion.cs" />
+    <Compile Include="..\..\src\HuaciLangdu\Update\UpdateCheck.cs" Link="UpdateCheck.cs" />
   </ItemGroup>
 
 </Project>
