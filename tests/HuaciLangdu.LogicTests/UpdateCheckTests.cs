@@ -6,8 +6,9 @@ namespace HuaciLangdu.LogicTests;
 public class UpdateCheckTests
 {
     private const string Page = "https://github.com/TANLANGE/EXE-huaci-langdu/releases/tag/v0.2.2";
-    private const string Exe = "https://github.com/TANLANGE/EXE-huaci-langdu/releases/download/v0.2.2/HuaciLangdu-v0.2.2-x64.exe";
-    private const string ExeX86 = "https://github.com/TANLANGE/EXE-huaci-langdu/releases/download/v0.2.2/HuaciLangdu-v0.2.2-x86.exe";
+    private const string Exe = "https://github.com/TANLANGE/EXE-huaci-langdu/releases/download/v0.2.4/HuaciLangdu-v0.2.4-x64-setup.exe";
+    private const string BareExe = "https://github.com/TANLANGE/EXE-huaci-langdu/releases/download/v0.2.3/HuaciLangdu-v0.2.3-x64.exe";
+    private const string ExeX86 = "https://github.com/TANLANGE/EXE-huaci-langdu/releases/download/v0.2.4/HuaciLangdu-v0.2.4-x86-setup.exe";
 
     [Theory]
     [InlineData("v0.2.2", "v0.2.1", 1)]
@@ -57,7 +58,7 @@ public class UpdateCheckTests
     [Fact]
     public void 解析latest时取出发行页和x64安装包()
     {
-        var json = ReleaseJson("v0.2.2", Page, ("README.txt", Page + "/README.txt"), ("HuaciLangdu-v0.2.2-x86.exe", ExeX86), ("HuaciLangdu-v0.2.2-x64.exe", Exe));
+        var json = ReleaseJson("v0.2.2", Page, ("README.txt", Page + "/README.txt"), ("HuaciLangdu-v0.2.2-x64.exe", BareExe), ("HuaciLangdu-v0.2.4-x86-setup.exe", ExeX86), ("HuaciLangdu-v0.2.4-x64-setup.exe", Exe));
         Assert.True(LatestReleaseParser.TryParse(json, out var release));
         Assert.Equal("v0.2.2", release.DisplayVersion);
         Assert.Equal(Page, release.PageUrl);
@@ -65,20 +66,20 @@ public class UpdateCheckTests
     }
 
     [Fact]
-    public void 没有x64时退回任意exe_没有html_url时自己拼发行页()
+    public void 没有x64时退回任意setup安装包_没有html_url时自己拼发行页()
     {
         var json = """
             {
               "tag_name": "v0.3.0",
               "assets": [
                 { "name": "README.txt", "browser_download_url": "https://example.com/README.txt" },
-                { "name": "HuaciLangdu.exe", "browser_download_url": "https://example.com/HuaciLangdu.exe" }
+                { "name": "HuaciLangdu-setup.exe", "browser_download_url": "https://example.com/HuaciLangdu-setup.exe" }
               ]
             }
             """;
         Assert.True(LatestReleaseParser.TryParse(json, out var release));
         Assert.Equal("https://github.com/TANLANGE/EXE-huaci-langdu/releases/tag/v0.3.0", release.PageUrl);
-        Assert.Equal("https://example.com/HuaciLangdu.exe", release.DownloadUrl);
+        Assert.Equal("https://example.com/HuaciLangdu-setup.exe", release.DownloadUrl);
     }
 
     [Fact]
@@ -95,7 +96,7 @@ public class UpdateCheckTests
     [Fact]
     public void 比当前新就给出发现新版本和两个链接()
     {
-        var offer = UpdateChecker.Evaluate("0.2.1", ReleaseJson("v0.2.2", Page, ("HuaciLangdu-v0.2.2-x64.exe", Exe)));
+        var offer = UpdateChecker.Evaluate("0.2.1", ReleaseJson("v0.2.2", Page, ("HuaciLangdu-v0.2.4-x64-setup.exe", Exe)));
         Assert.Equal(UpdateAvailability.Newer, offer.Availability);
         Assert.Equal("发现新版本 v0.2.2", offer.Headline);
         Assert.Equal(Page, offer.ReleasePageUrl);
@@ -118,7 +119,7 @@ public class UpdateCheckTests
     [Fact]
     public void 已是最新时自动检查不提示_手动检查才提示()
     {
-        var same = UpdateChecker.Evaluate("v0.2.2", ReleaseJson("v0.2.2", Page, ("HuaciLangdu-v0.2.2-x64.exe", Exe)));
+        var same = UpdateChecker.Evaluate("v0.2.2", ReleaseJson("v0.2.2", Page, ("HuaciLangdu-v0.2.4-x64-setup.exe", Exe)));
         Assert.Equal(UpdateAvailability.UpToDate, same.Availability);
         Assert.Equal("已是最新版本", same.Headline);
         Assert.False(same.ShouldNotify(interactive: false));
@@ -179,7 +180,7 @@ public class UpdateCheckTests
     {
         var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent(ReleaseJson("v0.9.0", Page, ("HuaciLangdu-v0.9.0-x64.exe", Exe))),
+            Content = new StringContent(ReleaseJson("v0.9.0", Page, ("HuaciLangdu-v0.9.0-x64-setup.exe", Exe))),
         }));
         var offer = await UpdateChecker.CheckAsync("v0.2.2", TimeSpan.FromSeconds(5), handler);
         Assert.Equal(UpdateAvailability.Newer, offer.Availability);
@@ -207,6 +208,33 @@ public class UpdateCheckTests
         var offer = await UpdateChecker.CheckAsync("0.2.2", TimeSpan.FromSeconds(5), handler);
         Assert.Equal(UpdateAvailability.Unavailable, offer.Availability);
         Assert.Null(offer.BalloonText());
+    }
+
+    [Fact]
+    public void 只有旧的单文件exe时不给下载链接_只给发行页()
+    {
+        var json = ReleaseJson("v0.9.0", Page, ("README.txt", Page), ("HuaciLangdu-v0.9.0-x64.exe", BareExe));
+        Assert.True(LatestReleaseParser.TryParse(json, out var release));
+        Assert.Null(release.DownloadUrl);
+        Assert.Equal(Page, release.PageUrl);
+
+        var offer = UpdateChecker.Evaluate("0.2.4", json);
+        Assert.Equal(UpdateAvailability.Newer, offer.Availability);
+        Assert.Null(offer.DownloadUrl);
+        Assert.DoesNotContain(BareExe, offer.BalloonText());
+        Assert.Contains(Page, offer.BalloonText());
+    }
+
+    [Theory]
+    [InlineData("HuaciLangdu-v0.2.4-x64-setup.exe", true)]
+    [InlineData("HuaciLangdu-v0.2.4-x64-SETUP.EXE", true)]
+    [InlineData("HuaciLangdu-v0.2.3-x64.exe", false)]
+    [InlineData("HuaciLangdu.exe", false)]
+    [InlineData("setup.zip", false)]
+    [InlineData("README.txt", false)]
+    public void 只有带setup的exe才算安装包(string name, bool expected)
+    {
+        Assert.Equal(expected, LatestReleaseParser.IsSetupName(name));
     }
 
     private static string ReleaseJson(string tag, string page, params (string Name, string Url)[] assets)

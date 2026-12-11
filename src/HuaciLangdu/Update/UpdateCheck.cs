@@ -40,7 +40,7 @@ internal readonly record struct UpdateOffer(
         }
     }
 
-    /// <summary>托盘气泡正文。新版本附上发行页和 exe 链接；超过气泡长度就截断。</summary>
+    /// <summary>托盘气泡正文。新版本附上发行页和安装包链接；超过气泡长度就截断。</summary>
     public string? BalloonText()
     {
         if (Headline == null) return null;
@@ -105,7 +105,7 @@ internal static class UpdateChecker
             client.Timeout = timeout > TimeSpan.Zero ? timeout : Timeout.InfiniteTimeSpan;
 
             using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseUrl);
-            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("HuaciLangdu", "0.2.3"));
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("HuaciLangdu", "0.2.4"));
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var response = await client
@@ -158,7 +158,7 @@ internal static class LatestReleaseParser
 
             var page = ReadHttpUrl(root, "html_url")
                 ?? TagPagePrefix + Uri.EscapeDataString(tag.Trim());
-            var download = PickExeUrl(root);
+            var download = PickSetupUrl(root);
             release = new LatestRelease(version, AppVersion.ToDisplayTag(tag), page, download);
             return true;
         }
@@ -168,12 +168,16 @@ internal static class LatestReleaseParser
         }
     }
 
-    private static string? PickExeUrl(JsonElement root)
+    /// <summary>
+    /// 下载链接只指向 setup 安装包：文件名以 .exe 结尾，并且带 setup 字样。
+    /// 不带 setup 的程序 exe（旧版单文件）不会被当成下载链接。
+    /// </summary>
+    private static string? PickSetupUrl(JsonElement root)
     {
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
             return null;
 
-        string? anyExe = null;
+        string? anySetup = null;
         string? x64 = null;
         foreach (var asset in assets.EnumerateArray())
         {
@@ -181,18 +185,22 @@ internal static class LatestReleaseParser
             if (!asset.TryGetProperty("name", out var nameEl) || nameEl.ValueKind != JsonValueKind.String)
                 continue;
             var name = nameEl.GetString() ?? "";
-            if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            if (!IsSetupName(name))
                 continue;
             if (!asset.TryGetProperty("browser_download_url", out var urlEl) || urlEl.ValueKind != JsonValueKind.String)
                 continue;
             var url = urlEl.GetString();
             if (!IsHttp(url)) continue;
-            anyExe ??= url;
+            anySetup ??= url;
             if (name.Contains("x64", StringComparison.OrdinalIgnoreCase))
                 x64 ??= url;
         }
-        return x64 ?? anyExe;
+        return x64 ?? anySetup;
     }
+
+    internal static bool IsSetupName(string name) =>
+        name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+        && name.Contains("setup", StringComparison.OrdinalIgnoreCase);
 
     private static string? ReadHttpUrl(JsonElement root, string property)
     {

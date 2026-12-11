@@ -18,13 +18,27 @@ Windows 全局划词朗读工具——选中文字即刻朗读，支持微软免
 | 🔧 **断网降级** | 在线音色不可用时自动切换系统声音 |
 | 📌 **开机自启** | 右键托盘菜单一键开关 |
 | 🛡️ **单开保护** | 重复启动不会开多个实例 |
-| 🔄 **检查更新** | 启动后在后台查看本仓库最新 GitHub Release；托盘菜单「检查更新」可手动查看。有新版本时提示发行页和 exe 下载链接，由你决定是否更新，不会自动下载替换 |
+| 🔄 **检查更新** | 启动后在后台查看本仓库最新 GitHub Release；托盘菜单「检查更新」可手动查看。有新版本时提示发行页和 setup 安装包的下载链接，由你决定是否更新，不会自动下载替换 |
 
-## 📦 安装
+## 📦 安装和更新
 
-1. 到 [Releases](https://github.com/TANLANGE/EXE-huaci-langdu/releases) 下载最新的 `HuaciLangdu-*-x64.exe`
-2. 双击运行（需 .NET 8 Desktop Runtime，Win10/11 自带）
-3. 右下角出现蓝色小喇叭图标即启动成功
+从 v0.2.4 起，用 setup 安装包安装和更新。
+
+1. 到 [Releases](https://github.com/TANLANGE/EXE-huaci-langdu/releases) 下载最新的 `HuaciLangdu-*-x64-setup.exe`
+2. 双击运行安装包。默认装到 `%LOCALAPPDATA%\HuaciLangdu`，按当前用户安装，不需要管理员
+3. 从开始菜单或桌面快捷方式打开。右下角出现蓝色小喇叭图标即启动成功
+4. 以后更新：退出程序，再运行新版本的 setup 安装包。升级不会清除 `%APPDATA%\HuaciLangdu\config.json`，停止圆点的位置也会保留
+5. 从旧的单文件 exe 升级：安装包不会替换旧 exe。设置仍在 AppData，所以会保留
+6. 卸载不会删除 `%APPDATA%\HuaciLangdu` 里的设置
+
+程序本身需要 .NET 8 Desktop Runtime（Win10/11 一般已有）。
+
+生成安装包（Linux 交叉编译）：
+
+```bash
+bash packaging/publish.sh
+# 输出 artifacts/HuaciLangdu-v0.2.4-x64-setup.exe
+```
 
 ## 🚀 快速上手
 
@@ -106,6 +120,7 @@ EXE-huaci-langdu/
 │   └── SystemHooks/           #   开机自启、单开保护
 ├── tests/HuaciLangdu.Tests/   # WinForms 单元测试
 ├── tests/HuaciLangdu.LogicTests/ # 不依赖界面的逻辑测试（停止按钮、快捷键、版本比较）
+├── packaging/                 # NSIS 安装包脚本和打包说明
 ├── tools/IconGen/             # 图标生成工具
 ├── docs/                      # 设计文档、实现计划、截图
 └── dist/                      # 打包输出
