@@ -27,7 +27,7 @@ Windows 全局划词朗读工具——选中文字即刻朗读，支持微软免
 1. 到 [Releases](https://github.com/TANLANGE/EXE-huaci-langdu/releases) 下载最新的 `HuaciLangdu-*-x64-setup.exe`
 2. 双击运行安装包。默认装到 `%LOCALAPPDATA%\HuaciLangdu`，按当前用户安装，不需要管理员
 3. 从开始菜单或桌面快捷方式打开。右下角出现蓝色小喇叭图标即启动成功
-4. 以后更新：退出程序，再运行新版本的 setup 安装包。升级不会清除 `%APPDATA%\HuaciLangdu\config.json`，停止圆点的位置也会保留
+4. 以后更新：直接运行新版本的 setup 安装包。划词朗读正在运行时，安装程序会自动关闭它，装完后再自动打开新版本，不需要先手动退出。升级不会清除 `%APPDATA%\HuaciLangdu\config.json`，停止圆点的位置也会保留
 5. 从旧的单文件 exe 升级：安装包不会替换旧 exe。设置仍在 AppData，所以会保留
 6. 卸载不会删除 `%APPDATA%\HuaciLangdu` 里的设置
 

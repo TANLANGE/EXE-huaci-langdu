@@ -7,7 +7,7 @@ if [[ -x "${HOME}/.dotnet/dotnet" ]]; then
   export DOTNET_ROOT="${HOME}/.dotnet"
   export PATH="${HOME}/.dotnet:${PATH}"
 fi
-VERSION="${VERSION:-0.2.4}"
+VERSION="${VERSION:-0.2.5}"
 
 OUT="${ROOT}/artifacts/win-x64"
 STAGE="${ROOT}/artifacts/stage"
