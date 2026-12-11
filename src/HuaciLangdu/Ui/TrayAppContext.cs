@@ -21,7 +21,7 @@ internal sealed class TrayAppContext : ApplicationContext
         "· 网址和邮箱会念成「链接」两个字；逗号句号保留当停顿，其他符号全部过滤。\n" +
         "· 语速可在 0.1 ~ 3.0 倍之间调节；音色在设置窗「音色库」分页里挑选，每个都能试听，\n" +
         "  默认收藏了晓晓和云希，听中意的点「添加到我的音色」。\n" +
-        "· 同一段文字完整读完后不会重复读。点圆点或按 Esc 停掉后，不会因为这一下又自动重读；之后重新划词才会再读。\n" +
+        "· 同一段读完或停掉后，没有新的操作就不会再自动读。重新划一次这段、按朗读快捷键，或在复制即读模式下再复制一次，同一段可以再读。\n" +
         "· 断网时自动切换成系统声音顶上。\n" +
         "· 双击托盘图标打开设置窗；右键托盘图标可快速切换选项。\n" +
         "· 右键托盘 → 检查更新。启动时也会在后台看一眼：有新版本才提示，已是最新或查询失败都不打扰。\n" +
@@ -77,7 +77,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _router.SpeechFinished += (text, completed) =>
         {
             DebugLog.Write($"朗读收尾: 完整读完={completed}");
-            // 打断不清除已读文本。重读只放行「停止之后」的新划词，不放行停止本身带出来的结果。
+            // 朗读结束本身不改变判断：同一段只有之后真的又划词、按快捷键或复制，才会再读。
             _readOnce.SpeechFinished(text, completed);
         };
         _router.FallbackNotified += message =>
@@ -149,10 +149,10 @@ internal sealed class TrayAppContext : ApplicationContext
         }
         if (!_readOnce.ShouldSpeak(cleaned, captureId))
         {
-            DebugLog.Write("与上次相同，或是停止后的迟到结果，跳过");
+            DebugLog.Write("同一段没有新的划词、快捷键或复制，或是停止后的迟到结果，跳过");
             return;
         }
-        _readOnce.MarkSpoken(cleaned);
+        _readOnce.MarkSpoken(cleaned, captureId);
         DebugLog.Write($"开始朗读: {cleaned}");
         _ = _router.SpeakAsync(cleaned); // 新文本自动打断旧朗读
     }

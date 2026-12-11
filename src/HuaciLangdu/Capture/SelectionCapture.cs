@@ -14,6 +14,7 @@ internal sealed class SelectionCapture : IDisposable
     private const long CaptureThrottleMs = 700;
 
     private readonly MouseHook _mouseHook = new();
+    private readonly ClipboardEchoFilter _clipboardEcho = new();
     private readonly HotkeyManager _hotkey = new();
     private ClipboardWatcher? _clipboardWatcher;
     private long _lastCaptureMs; // 0 = 尚未抓取过
@@ -101,10 +102,17 @@ internal sealed class SelectionCapture : IDisposable
         ScheduleCapture();
     }
 
-    private void OnRealClipboardChange(string? text)
+    private void OnRealClipboardChange(string? text, uint sequence)
     {
         if (Paused) return;
         if (string.IsNullOrEmpty(text)) return;
+        // 程序自己模拟复制或还原剪贴板引起的变化，不算用户又复制了一次
+        if (_clipboardEcho.IsSelfWrite(sequence))
+        {
+            DebugLog.Write($"复制即读：忽略程序自己写剪贴板 seq={sequence}");
+            return;
+        }
+        // 用户真的复制了：算一次新操作，同一段也可以再读
         var captureId = AllocateCaptureId?.Invoke() ?? 0;
         TextCaptured?.Invoke(text, captureId);
     }
@@ -140,8 +148,12 @@ internal sealed class SelectionCapture : IDisposable
         try
         {
             DebugLog.Write("worker: 启动");
+            _clipboardEcho.BeginSelfCapture();
+            var port = new SelfWriteTrackingPort(new RealClipboardPort(), _clipboardEcho);
+            try
+            {
             CaptureFlow.Run(
-                new RealClipboardPort(),
+                port,
                 seqTrigger,
                 PumpSleep,
                 msg => DebugLog.Write($"worker: {msg}"),
@@ -149,6 +161,11 @@ internal sealed class SelectionCapture : IDisposable
                 {
                     if (!_disposed) TextCaptured?.Invoke(text, captureId);
                 });
+            }
+            finally
+            {
+                _clipboardEcho.EndSelfCapture();
+            }
         }
         catch (Exception ex)
         {
@@ -189,7 +206,8 @@ internal sealed class ClipboardWatcher : NativeWindow, IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
-    public event Action<string?>? ClipboardChanged;
+    /// <summary>剪贴板变了（当前文本, 当前剪贴板序列号）。</summary>
+    public event Action<string?, uint>? ClipboardChanged;
 
     public void Start()
     {
@@ -212,7 +230,7 @@ internal sealed class ClipboardWatcher : NativeWindow, IDisposable
             {
                 // 忙时忽略
             }
-            ClipboardChanged?.Invoke(text);
+            ClipboardChanged?.Invoke(text, GetClipboardSequenceNumber());
         }
         base.WndProc(ref m);
     }
