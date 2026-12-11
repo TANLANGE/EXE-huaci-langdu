@@ -105,7 +105,7 @@ internal static class UpdateChecker
             client.Timeout = timeout > TimeSpan.Zero ? timeout : Timeout.InfiniteTimeSpan;
 
             using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseUrl);
-            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("HuaciLangdu", "0.2.2"));
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("HuaciLangdu", "0.2.3"));
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var response = await client

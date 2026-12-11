@@ -88,7 +88,7 @@ public class RereadGuardTests
         var gate = new ReadOnceGate();
         var first = gate.BeginGesture();
         Assert.True(gate.ShouldSpeak("你好", first));
-        gate.MarkSpoken("你好");
+        gate.MarkSpoken("你好", first);
 
         // 停止圆点的手势在 UserStop 之前就把抓取排上了（钩子先于窗口过程）
         var late = gate.BeginGesture();
@@ -99,22 +99,145 @@ public class RereadGuardTests
 
         var again = gate.BeginGesture();
         Assert.True(gate.ShouldSpeak("你好", again));
-        gate.MarkSpoken("你好");
+        gate.MarkSpoken("你好", first);
         Assert.NotEqual(late, again);
     }
 
     [Fact]
-    public void 自然读完不重读_换一段新的仍然会读()
+    public void 自然读完后没有新操作_同一代号再来也不重读()
     {
         var gate = new ReadOnceGate();
         var first = gate.BeginGesture();
         Assert.True(gate.ShouldSpeak("你好", first));
-        gate.MarkSpoken("你好");
+        gate.MarkSpoken("你好", first);
+        gate.SpeechFinished("你好", completed: true);
+
+        // 没有新的划词、快捷键或复制：同一个抓取结果再来一次，不读
+        Assert.False(gate.ShouldSpeak("你好", first));
+    }
+
+    [Fact]
+    public void 自然读完后重新划词或按快捷键_同一段可以再读()
+    {
+        var gate = new ReadOnceGate();
+        var first = gate.BeginGesture();
+        Assert.True(gate.ShouldSpeak("你好", first));
+        gate.MarkSpoken("你好", first);
+        gate.SpeechFinished("你好", completed: true);
+
+        var again = gate.BeginGesture();
+        Assert.True(gate.ShouldSpeak("你好", again));
+        gate.MarkSpoken("你好", again);
+        gate.SpeechFinished("你好", completed: true);
+
+        // 再来一次新操作，仍然可以再读
+        var third = gate.BeginGesture();
+        Assert.True(gate.ShouldSpeak("你好", third));
+    }
+
+    [Fact]
+    public void 换一段新的_不论新旧代号仍然会读()
+    {
+        var gate = new ReadOnceGate();
+        var first = gate.BeginGesture();
+        gate.MarkSpoken("你好", first);
         gate.SpeechFinished("你好", completed: true);
 
         var next = gate.BeginGesture();
-        Assert.False(gate.ShouldSpeak("你好", next));
         Assert.True(gate.ShouldSpeak("另一句", next));
+    }
+
+    [Fact]
+    public void 停止后没有新操作_同一代号再来也不重读()
+    {
+        var gate = new ReadOnceGate();
+        var id = gate.BeginGesture();
+        gate.MarkSpoken("你好", id);
+        gate.UserStop();
+        gate.SpeechFinished("你好", completed: false);
+        Assert.False(gate.ShouldSpeak("你好", id));
+    }
+
+    [Fact]
+    public void 朗读中又安排了一次抓取_先回来的读了_后回来的较早代号不重读()
+    {
+        var gate = new ReadOnceGate();
+        var a = gate.BeginGesture();
+        var b = gate.BeginGesture();
+        Assert.True(gate.ShouldSpeak("你好", b));
+        gate.MarkSpoken("你好", b);
+        // a 比已经开口的 b 更早，属于迟到结果
+        Assert.False(gate.ShouldSpeak("你好", a));
+    }
+
+    [Fact]
+    public void 用户真的又复制一次同一段_自然读完后和停掉后都可以再读()
+    {
+        var gate = new ReadOnceGate();
+        var echo = new ClipboardEchoFilter();
+
+        var first = gate.BeginGesture();
+        gate.MarkSpoken("你好", first);
+        gate.SpeechFinished("你好", completed: true);
+
+        // 用户再复制一次：序列号是新的，不是程序写的
+        Assert.False(echo.IsSelfWrite(42));
+        var copy1 = gate.BeginGesture();
+        Assert.True(gate.ShouldSpeak("你好", copy1));
+        gate.MarkSpoken("你好", copy1);
+
+        gate.UserStop();
+        gate.SpeechFinished("你好", completed: false);
+        Assert.False(echo.IsSelfWrite(43));
+        var copy2 = gate.BeginGesture();
+        Assert.True(gate.ShouldSpeak("你好", copy2));
+    }
+
+    [Fact]
+    public void 程序还原剪贴板引起的变化_不算新复制()
+    {
+        var echo = new ClipboardEchoFilter();
+        var port = new SelfWriteTrackingPort(new FakeClipboard { Sequence = 10, Text = "你好" }, echo);
+
+        echo.BeginSelfCapture();
+        port.SendCtrlC();            // 模拟复制：序列号 11
+        Assert.True(echo.IsSelfWrite(11));
+        port.Restore("旧内容");      // 还原：序列号 12
+        echo.EndSelfCapture();
+
+        Assert.True(echo.IsSelfWrite(11));
+        Assert.True(echo.IsSelfWrite(12));
+        // 之后用户真的复制：序列号 13，算新操作
+        Assert.False(echo.IsSelfWrite(13));
+    }
+
+    [Fact]
+    public void 模拟复制的内容稍后才落地_借取过程中也不算新复制()
+    {
+        var echo = new ClipboardEchoFilter();
+        var fake = new FakeClipboard { Sequence = 20, Text = "你好", DelayCopy = true };
+        var port = new SelfWriteTrackingPort(fake, echo);
+
+        echo.BeginSelfCapture();
+        port.SendCtrlC();
+        fake.Land();                 // 目标程序稍后才放进剪贴板：序列号 21
+        Assert.True(echo.IsSelfWrite(21));
+        echo.EndSelfCapture();
+        Assert.False(echo.IsSelfWrite(22));
+    }
+
+    private sealed class FakeClipboard : IClipboardPort
+    {
+        public uint Sequence;
+        public string? Text;
+        public bool DelayCopy;
+        public uint SequenceNumber => Sequence;
+        public bool CtrlHeld => false;
+        public object? Backup() => Text;
+        public void Restore(object backup) { Sequence++; Text = backup as string; }
+        public string? ReadText() => Text;
+        public void SendCtrlC() { if (!DelayCopy) { Sequence++; } }
+        public void Land() { Sequence++; }
     }
 
     [Fact]
@@ -122,7 +245,7 @@ public class RereadGuardTests
     {
         var gate = new ReadOnceGate();
         var id = gate.BeginGesture();
-        gate.MarkSpoken("你好");
+        gate.MarkSpoken("你好", id);
         gate.UserStop();
         gate.SpeechFinished("你好", completed: false);
         Assert.False(gate.ShouldSpeak("你好", id));
